@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+const adminKey = randomBytes(32).toString("hex");
 const serverAddress = "127.0.0.1:8193";
 const serverURL = `http://${serverAddress}`;
 let tempDir = "";
@@ -189,14 +191,20 @@ test.beforeAll(async () => {
   tempDir = mkdtempSync(path.join(os.tmpdir(), "braacket-region-ui-"));
   dbPath = path.join(tempDir, "test.sqlite");
   seedTestDB(dbPath);
+  const credentials = execFileSync("htpasswd", ["-niB", "-C", "4", "owner"], { input: adminKey + "\n" });
+  writeFileSync(path.join(tempDir, "admin.htpasswd"), credentials, {mode: 0o600});
 
-  server = spawn("go", ["run", "./cmd/server"], {
+  const executable = path.join(tempDir, "server");
+  execFileSync("go", ["build", "-o", executable, "./cmd/server"], {
+    env: { ...process.env, GOCACHE: path.join(process.cwd(), ".cache", "go-build") },
+  });
+  server = spawn(executable, [], {
     cwd: process.cwd(),
     env: {
       ...process.env,
-      PATH: `/usr/local/go/bin:${process.env.PATH ?? ""}`,
       GOCACHE: path.join(process.cwd(), ".cache", "go-build"),
       BRAACKET_DB_PATH: dbPath,
+      TOURKNEE_ADMIN_PASSWORD_FILE: path.join(tempDir, "admin.htpasswd"),
       BRAACKET_SERVER_ADDR: serverAddress,
     },
     stdio: "pipe",
@@ -224,10 +232,56 @@ test.afterAll(() => {
   }
 });
 
+async function signIn(page: import("@playwright/test").Page) {
+  await page.goto(serverURL);
+  await page.getByLabel("Username").fill("owner");
+  await page.getByLabel("Password").fill(adminKey);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator(".sidebar")).toBeVisible();
+}
+
+test("admin login protects the dashboard and logout revokes access", async ({ page }) => {
+  const initial = await page.request.get(serverURL);
+  expect(await initial.text()).not.toContain("sync-discover");
+  expect((await page.request.get(serverURL + "/api/sync/summary")).status()).toBe(401);
+  await signIn(page);
+  await expect(page.locator("#saved-ranking-list")).toBeAttached();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByLabel("Password")).toBeVisible();
+  expect((await page.request.get(serverURL + "/api/sync/summary")).status()).toBe(401);
+});
+
+test("doubles deduplicates before search and switches to players on mobile", async ({ page }) => {
+  await page.setViewportSize({width: 360, height: 760});
+  await page.route("**/api/doubles-rankings?*", route => route.fulfill({json: {
+    events: 10, sets: 40,
+    teams: [["A","B"],["A","C"],["C","D"]].map((ids, i) => ({
+      ids, players: ids, skill: 30-i, partnership: i===1 ? 30 : 20-i, wins: 2, losses: 1, events: 5
+    })),
+    individuals: [{name: "A", id: "A", events: 10, wins: 4, losses: 2, skill: 22}]
+  }}));
+  await page.goto(serverURL + "/ranking?format=doubles&minTournaments=5");
+  const rows = page.locator("#doubles-rows tr");
+  await expect(rows).toHaveCount(3);
+  await page.locator("#unique-teams").check();
+  await expect(rows).toHaveCount(2);
+  await page.locator("#find-doubles").fill("C");
+  await expect(rows.first().locator("td").first()).toHaveText("2");
+  await page.locator("[data-model=partnership]").click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("A / C");
+  await page.locator("#find-doubles").clear();
+  await page.locator("[data-model=individual]").click();
+  await expect(page.locator("#unique-teams")).toBeHidden();
+  await expect(rows).toContainText("4–2");
+  await expect(page).toHaveURL(/unique=1/);
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("region admin UI assigns and unassigns a player region", async ({ page }) => {
   page.on("dialog", (dialog) => dialog.accept());
 
-  await page.goto(serverURL, { waitUntil: "domcontentloaded" });
+  await signIn(page);
   await expect(page.locator("#region-search-form")).toBeVisible();
 
   await page.locator('a[href="#regions"]').click();
@@ -271,42 +325,24 @@ test("region admin UI assigns and unassigns a player region", async ({ page }) =
 });
 
 test("sync diagnostics UI shows queue state and recent tournament failures", async ({ page }) => {
-  await page.route("**/api/sync/discover", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ status: "ok", action: "discover", discoveredCount: 3, summary: "Discovered 3 tournament(s)" }),
-    });
+  await page.route("**/api/sync/parry-series?*", async (route) => {
+    await route.fulfill({json: {status: "ok", summary: "Checked Parry series."}});
   });
-  await page.route("**/api/sync/run", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ status: "ok", action: "run", summary: "Queue sync completed." }),
-    });
-  });
-  await page.route("**/api/sync/discover-run", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ status: "ok", action: "discover-run", discoveredCount: 3, summary: "Discovered 3 tournament(s) and completed queue sync." }),
-    });
-  });
-  await page.route("**/api/sync/requeue", async (route) => {
+  await page.route("**/api/sync/requeue?*", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ status: "ok", action: "requeue", target: "T-RETRY", force: false }),
     });
   });
-  await page.route("**/api/sync/reset", async (route) => {
+  await page.route("**/api/sync/reset?*", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ status: "ok", action: "reset", target: "T-RETRY", force: false }),
     });
   });
-  await page.route("**/api/sync/import", async (route) => {
+  await page.route("**/api/sync/import?*", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -315,25 +351,19 @@ test("sync diagnostics UI shows queue state and recent tournament failures", asy
   });
   page.on("dialog", (dialog) => dialog.accept());
 
-  await page.goto(serverURL, { waitUntil: "domcontentloaded" });
+  await signIn(page);
   await page.locator('a[href="#sync"]').click();
-  await expect(page.locator(".collapsible-block").first().locator(".collapsible-body")).toBeHidden();
-  await page.locator(".collapsible-block").first().locator('[data-toggle-block]').click();
-  await expect(page.locator(".collapsible-block").first().locator(".collapsible-body")).toBeVisible();
+  await expect(page.locator(".sync-column.collapsible-block").first().locator(".collapsible-body")).toBeHidden();
+  await page.locator(".sync-column.collapsible-block").first().locator('[data-toggle-block]').click();
+  await expect(page.locator(".sync-column.collapsible-block").first().locator(".collapsible-body")).toBeVisible();
 
   await expect(page.locator("#sync-summary")).toContainText("Latest run:");
   await expect(page.locator("#sync-summary")).toContainText("run");
   await expect(page.locator("#sync-state-cards")).toContainText("Failed Retryable");
   await expect(page.locator("#sync-run-rows")).toContainText("Processing queue");
 
-  await page.locator("#sync-discover").click();
-  await expect(page.locator("#sync-action-feedback")).toContainText("Discovered 3 tournament(s)");
-
-  await page.locator("#sync-run-queue").click();
-  await expect(page.locator("#sync-action-feedback")).toContainText("Queue sync completed.");
-
-  await page.locator("#sync-discover-run").click();
-  await expect(page.locator("#sync-action-feedback")).toContainText("Discovered 3 tournament(s) and completed queue sync.");
+  await page.locator("#sync-parry-now").click();
+  await expect(page.locator("#parry-sync-feedback")).toContainText("Checked Parry series.");
 
   await page.locator('#sync-filter-form select[name="state"]').selectOption("failed_retryable");
   await page.locator('#sync-filter-form input[name="search"]').fill("Arcadian");
@@ -369,7 +399,7 @@ test("sync diagnostics UI shows queue state and recent tournament failures", asy
 test("identity reconcile UI reports and repairs mixed and duplicate league identities", async ({ page }) => {
   page.on("dialog", (dialog) => dialog.accept());
 
-  await page.goto(serverURL, { waitUntil: "domcontentloaded" });
+  await signIn(page);
   await page.locator('a[href="#identity"]').click();
 
   await expect(page.locator("#reconcile-multiple-groups")).toContainText("Soda cup");
@@ -405,14 +435,15 @@ test("identity reconcile UI reports and repairs mixed and duplicate league ident
 
 test("public ranking page shows the default ranking without admin controls", async ({ page }) => {
   let liveRankingRequests = 0;
-  await page.route("**/api/saved-rankings", async (route) => {
+  await page.route("**/api/saved-rankings?*", async (route) => {
     await route.fulfill({ json: { savedRankings: [{ id: 99, name: "Published Rankings", isDefault: true }] } });
   });
-  await page.route("**/api/saved-rankings/99", async (route) => {
+  await page.route("**/api/saved-rankings/99?*", async (route) => {
     await route.fulfill({
       json: {
         savedRanking: { id: 99, name: "Published Rankings" },
         snapshot: {
+          savedRankingName: "Published Rankings",
           system: "elo",
           startDate: "2026-01-01",
           endDate: "2026-06-30",
@@ -429,7 +460,7 @@ test("public ranking page shows the default ranking without admin controls", asy
   });
   await page.goto(`${serverURL}/ranking`, { waitUntil: "domcontentloaded" });
 
-  await expect(page).toHaveTitle("Tourknee Rankings");
+  await expect(page).toHaveTitle("CO Melee");
   await expect(page.locator("#ranking-summary")).toContainText("Published Rankings");
   await expect(page.locator("#ranking-rows")).toContainText("Published Player");
   await expect(page.locator("#ranking-rows")).toContainText("10–2");
@@ -444,8 +475,10 @@ test("public ranking page shows the default ranking without admin controls", asy
 });
 
 test("rankings UI shows expandable head-to-head details", async ({ page }) => {
-  await page.goto(serverURL, { waitUntil: "domcontentloaded" });
+  await signIn(page);
   await page.locator('a[href="#rankings"]').click();
+  await page.locator('#ranking-form input[name="startDate"]').fill("2026-06-01");
+  await page.locator('#ranking-form input[name="endDate"]').fill("2026-06-30");
   await page.locator('#ranking-form input[name="minTournaments"]').fill("1");
   await page.locator('#ranking-form button[type="submit"]').click();
 
@@ -464,8 +497,10 @@ test("rankings UI shows expandable head-to-head details", async ({ page }) => {
 });
 
 test("rankings UI shows grouped entered events for a player", async ({ page }) => {
-  await page.goto(serverURL, { waitUntil: "domcontentloaded" });
+  await signIn(page);
   await page.locator('a[href="#rankings"]').click();
+  await page.locator('#ranking-form input[name="startDate"]').fill("2026-06-01");
+  await page.locator('#ranking-form input[name="endDate"]').fill("2026-06-30");
   await page.locator('#ranking-form input[name="minTournaments"]').fill("1");
   await page.locator('#ranking-form button[type="submit"]').click();
 
@@ -487,9 +522,11 @@ test("rankings UI shows grouped entered events for a player", async ({ page }) =
 test("rankings UI saves, opens, refreshes, and deletes shared snapshots", async ({ page }) => {
   page.on("dialog", (dialog) => dialog.accept());
 
-  await page.goto(serverURL, { waitUntil: "domcontentloaded" });
+  await signIn(page);
   await page.locator('a[href="#rankings"]').click();
   await page.locator('#ranking-form select[name="system"]').selectOption("elo");
+  await page.locator('#ranking-form input[name="startDate"]').fill("2026-06-01");
+  await page.locator('#ranking-form input[name="endDate"]').fill("2026-06-30");
   await page.locator('#ranking-form input[name="minTournaments"]').fill("1");
   await page.locator('#ranking-form button[type="submit"]').click();
 
