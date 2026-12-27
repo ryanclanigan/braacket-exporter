@@ -9,6 +9,14 @@ import (
 	"testing"
 )
 
+// Disjoint pairs keep the original rating comparisons independent.
+const extraPairs = `
+ insert into doubles_resolved_members select id,'ef','zz'||id||'e',null,'E',null from doubles_events;
+ insert into doubles_resolved_members select id,'ef','zz'||id||'f',null,'F',null from doubles_events;
+ insert into doubles_resolved_members select id,'gh','zz'||id||'g',null,'G',null from doubles_events;
+ insert into doubles_resolved_members select id,'gh','zz'||id||'h',null,'H',null from doubles_events;
+ insert into doubles_sets select id,'100','ef','gh',0 from doubles_events;`
+
 func TestDoublesRanking(t *testing.T) {
 	a := &app{dbPath: filepath.Join(t.TempDir(), "rank.sqlite")}
 	db, err := openAppDB(a.dbPath)
@@ -61,29 +69,55 @@ func TestDoublesRanking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := get(query+"1", 200); got.Events != 0 || got.Sets != 0 {
+		t.Fatal("invalid sets counted towards the bracket minimum")
+	}
+	if _, err := db.Exec(extraPairs); err != nil {
+		t.Fatal(err)
+	}
 	b := get(query+"1", 200)
-	if len(b.Teams) != 4 || b.Events != 2 || b.Sets != 2 {
+	if len(b.Teams) != 8 || b.Events != 2 || b.Sets != 4 {
 		t.Fatalf("%+v", b)
+	}
+	if b.System != "colley" || b.Teams[0].Skill != .625 || b.Teams[0].Partnership != .625 {
+		t.Fatalf("unexpected Colley scores: %+v", b.Teams[0])
 	}
 	var wins []*doublesTeam
 	for _, team := range b.Teams {
-		if team.Wins == 1 {
+		if team.Wins == 1 && team.Players[1] == "A" {
 			wins = append(wins, team)
 		}
 	}
-	if len(wins) != 2 || wins[0].Partnership != wins[1].Partnership || wins[0].Skill == wins[1].Skill {
-		t.Fatalf("expected shared-player effects only in skill ratings: %+v", wins)
+	if len(wins) != 2 || wins[0].Partnership != wins[1].Partnership || wins[0].Skill != .625 || wins[1].Skill != .625 {
+		t.Fatalf("expected identical averages for symmetric wins: %+v", wins)
 	}
 	filtered := get(query+"1&tournamentNameLike=week", 200)
-	if filtered.Sets != 1 || filtered.Teams[0].Players != (doublesPair{"B", "A"}) {
+	if filtered.Sets != 2 || filtered.Teams[0].Players != (doublesPair{"B", "A"}) {
 		t.Fatalf("%+v", filtered)
 	}
 	board := get(query+"2", 200)
-	if len(board.Individuals) != 4 || board.Individuals[0].Name != "A" || board.Individuals[0].Wins != 2 || board.Individuals[0].Events != 2 || board.Individuals[3].Losses != 2 {
+	if len(board.Individuals) != 4 || board.Individuals[0].Skill != .75 || board.Individuals[0].Name != "A" || board.Individuals[0].Wins != 2 || board.Individuals[0].Events != 2 || board.Individuals[3].Losses != 2 {
 		t.Fatalf("incorrect individual records %+v", board.Individuals)
 	}
-	if len(board.Teams) != 0 || board.Sets != 2 {
+	if len(board.Teams) != 0 || board.Sets != 4 {
 		t.Fatalf("%+v", board)
+	}
+	if _, err := db.Exec(`
+    update doubles_sets set loser='ef',winner='ab' where event_id='x' and set_id='100';
+    update doubles_events set name='Cabin Fever - FoCo Tandems (Friday)' where id='y';`); err != nil {
+		t.Fatal(err)
+	}
+	{
+		got := get(query+"1", 200)
+		if got.MinActiveTeams != 3 || got.Events != 1 || got.Sets != 2 || len(got.Teams) != 3 || len(got.Individuals) != 6 {
+			t.Fatalf("expected only the three-team bracket: %+v", got)
+		}
+	}
+	if _, err := db.Exec("update doubles_sets set dq=1 where set_id='100' and event_id='x'"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(query+"1", 200); got.Events != 0 || len(got.Individuals) != 0 || len(got.Teams) != 0 {
+		t.Fatal("DQ-only team qualified the bracket")
 	}
 	a.leagueSlug = "comeleeammy"
 	get(query+"1", 404)
@@ -102,7 +136,7 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
  insert into doubles_resolved_members select id,'ab','a',1,'Alice',null from doubles_events;
  insert into doubles_resolved_members select id,'ab','b',2,'Bob',null from doubles_events;
  insert into doubles_resolved_members select id,'cd','c',null,'C',null from doubles_events;
- insert into doubles_resolved_members select id,'cd','d',null,'D',null from doubles_events;`)
+ insert into doubles_resolved_members select id,'cd','d',null,'D',null from doubles_events;`+extraPairs)
 	a := &app{dbPath: path, cache: rankingCache{items: map[string]cachedRankingResult{}}}
 	handler := a.routes()
 	request := func(method, url, body string, code int) doublesBoard {
@@ -116,18 +150,19 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 			Snapshot struct {
 				Doubles               doublesBoard
 				DoublesMinTournaments int
+				MinTournaments        int
 			}
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
 			t.Fatal(err)
 		}
-		if code < 300 && data.Snapshot.DoublesMinTournaments != 2 {
+		if code < 300 && (data.Snapshot.DoublesMinTournaments != 2 || data.Snapshot.MinTournaments != 2) {
 			t.Fatal("lost doubles threshold")
 		}
 		return data.Snapshot.Doubles
 	}
-	initial := request("POST", "", `{"name":"Combined","system":"elo","startDate":"2026-01-01","endDate":"2026-01-31","minTournaments":1,"doublesMinTournaments":2,"tournamentNameLike":"Weekly"}`, 201)
-	if len(initial.Individuals) != 4 || initial.Events != 2 || len(initial.Teams) != 2 || initial.Teams[0].Wins != 2 || initial.Teams[0].Partnership == 0 || initial.Teams[0].Skill == 0 {
+	initial := request("POST", "", `{"name":"Combined","system":"elo","startDate":"2026-01-01","endDate":"2026-01-31","minTournaments":2,"doublesMinTournaments":5,"tournamentNameLike":"Weekly"}`, 201)
+	if initial.System != "colley" || len(initial.Individuals) != 4 || initial.Events != 2 || len(initial.Teams) != 2 || initial.Teams[0].Wins != 2 || initial.Teams[0].Partnership == 0 || initial.Teams[0].Skill == 0 {
 		t.Fatalf("wrong capture %+v", initial)
 	}
 	setupSQLiteFixture(t, path, "delete from doubles_sets where event_id='y';")
@@ -152,6 +187,8 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 	if got := request("GET", "/1", "", 200); got.Events != 2 {
 		t.Fatal("default refreshed without opt-in")
 	}
+	// A snapshot captured before the shared minimum must adopt it on refresh.
+	setupSQLiteFixture(t, path, `UPDATE saved_rankings SET snapshot_json=json_set(snapshot_json,'$.doublesMinTournaments',5) WHERE id=1`)
 	post("/1/auto-refresh", `{"enabled":true}`, 200)
 	if err := a.refreshPublishedLocked(); err != nil {
 		t.Fatal(err)

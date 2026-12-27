@@ -127,15 +127,14 @@ type playerEventsResponse struct {
 }
 
 type rankingQuery struct {
-	DoublesMinTournaments int
-	System                string
-	StartDate             string
-	EndDate               string
-	MinTournaments        int
-	TournamentNameLike    string
-	Limit                 int
-	Offset                int
-	IncludeRecords        bool
+	System             string
+	StartDate          string
+	EndDate            string
+	MinTournaments     int
+	TournamentNameLike string
+	Limit              int
+	Offset             int
+	IncludeRecords     bool
 }
 
 type syncRunResponse struct {
@@ -802,7 +801,7 @@ func (a *app) handleSavedRankings(w http.ResponseWriter, r *http.Request) {
 			published := []map[string]any{}
 			for _, item := range items {
 				if item.IsDefault {
-					published = append(published, map[string]any{"id": item.ID, "name": item.Name, "isDefault": true})
+					published = append(published, map[string]any{"id": item.ID, "name": item.Name, "isDefault": true, "minTournaments": item.MinTournaments})
 				}
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"savedRankings": published})
@@ -820,10 +819,6 @@ func (a *app) handleSavedRankings(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.TrimSpace(request.Name) == "" {
 			writeError(w, http.StatusBadRequest, savedrankings.ErrInvalidName)
-			return
-		}
-		if request.DoublesMinTournaments < 0 {
-			writeError(w, http.StatusBadRequest, errors.New("doublesMinTournaments must be positive"))
 			return
 		}
 		query, err := normalizeRankingQuery(request.rankingQuery, true)
@@ -1584,14 +1579,13 @@ func (a *app) computeRankingPlayers(system string, startDate string, endDate str
 
 func snapshotQuery(entry savedrankings.Entry) rankingQuery {
 	return rankingQuery{
-		DoublesMinTournaments: entry.Snapshot.DoublesMinTournaments,
-		System:                entry.Query.System,
-		StartDate:             entry.Query.StartDate,
-		EndDate:               entry.Query.EndDate,
-		MinTournaments:        entry.Query.MinTournaments,
-		TournamentNameLike:    entry.Query.TournamentNameLike,
-		IncludeRecords:        true,
-		Limit:                 50,
+		System:             entry.Query.System,
+		StartDate:          entry.Query.StartDate,
+		EndDate:            entry.Query.EndDate,
+		MinTournaments:     entry.Query.MinTournaments,
+		TournamentNameLike: entry.Query.TournamentNameLike,
+		IncludeRecords:     true,
+		Limit:              50,
 	}
 }
 
@@ -1602,10 +1596,7 @@ func (a *app) computeSavedRankingSnapshot(query rankingQuery) (savedrankings.Sna
 }
 
 func (a *app) computeSavedRankingSnapshotLocked(query rankingQuery) (savedrankings.Snapshot, error) {
-	minimum := query.DoublesMinTournaments
-	if minimum == 0 {
-		minimum = 5
-	}
+	minimum := query.MinTournaments
 	if a.league() != "comelee" {
 		minimum = 0
 	}
