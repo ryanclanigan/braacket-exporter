@@ -1,7 +1,9 @@
 data/
 temp
 temp/
-scripts/
+/scripts/*
+!/scripts/deploy-tourknee.sh
+!/scripts/sync-tourknee-db.sh
 ops/
 braacket.sqlite
 *.sqlite
@@ -15,3 +17,11 @@ node_modules/
 test-results/
 tournies.txt
 /outputs/
+
+!/scripts/merge-ammy.py
+!/scripts/merge-ammy.sh
+!/scripts/test_merge_ammy.py
+
+# Local login credentials and Python bytecode
+*.htpasswd
+__pycache__/
