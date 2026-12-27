@@ -2,43 +2,53 @@
 
 import argparse
 import csv
-import math
+import re
 import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
 
-MU = 25.0
-VAR = (MU / 3) ** 2
-BETA = MU / 6
-TAU = MU / 300
+# Keep eligibility in sync with cmd/server/doubles.go.
+MIN_ACTIVE_TEAMS = 3
+ALTERNATE_DOUBLES = re.compile(r"(?i)\b(tandems?|randoms?|ran(?:dom)?[ -]?dubs?|conjoined|ace[ -]?mod|crews?|draft|iron[ -]?man|1v1|3v3|4v4)\b")
 
 
-def update(ratings, winners, losers):
-    """No-draw TrueSkill update for equally weighted sides."""
-    people = winners + losers
-    if len(set(people)) != len(people):
-        raise ValueError("Overlapping sides")
-    old = {p: ratings.get(p, (MU, VAR)) for p in people}
-    variance = {p: old[p][1] + TAU**2 for p in people}
-    scale = math.sqrt(len(people) * BETA**2 + sum(variance.values()))
-    t = (sum(old[p][0] for p in winners) - sum(old[p][0] for p in losers)) / scale
-    v = (
-        math.exp(-t * t / 2)
-        / math.sqrt(2 * math.pi)
-        / (0.5 * math.erfc(-t / math.sqrt(2)))
-    )
-    w = v * (v + t)
-    for p in people:
-        gain = variance[p] / scale
-        ratings[p] = (
-            old[p][0] + (1 if p in winners else -1) * gain * v,
-            max(1e-9, variance[p] - gain * gain * w),
-        )
+def colley(matches):
+    """Solve the centered Colley equations for pairs or players, as in doubles_colley.go."""
+    matches = list(matches)
+    rhs = Counter()
+    for winners, losers in matches:
+        if not winners or len(winners) != len(losers) or len(set(winners + losers)) != 2 * len(winners):
+            raise ValueError("Expected two disjoint sides of equal size")
+        rhs.update(winners)
+        rhs.subtract(losers)
+    x = dict.fromkeys(rhs, 0.0)
+    residual = {k: v / 2 for k, v in rhs.items()}
+    direction = residual.copy()
+    norm = sum(v * v for v in residual.values())
+    for _ in range(2 * len(x) + 32):
+        if norm < 1e-24:
+            return {k: v + 0.5 for k, v in x.items()}
+        product = {k: 2 * v for k, v in direction.items()}
+        for winners, losers in matches:
+            diff = sum(direction[a] - direction[b] for a, b in zip(winners, losers)) / len(winners)
+            for a, b in zip(winners, losers):
+                product[a] += diff
+                product[b] -= diff
+        step = norm / sum(direction[k] * product[k] for k in x)
+        for k in x:
+            x[k] += step * direction[k]
+            residual[k] -= step * product[k]
+        new_norm = sum(v * v for v in residual.values())
+        for k in x:
+            direction[k] = residual[k] + (new_norm / norm) * direction[k]
+        norm = new_norm
+    raise ArithmeticError("Colley solver did not converge")
 
 
 def calculate(db, start, end):
-    players, partners, names = {}, {}, {}
+    matches, names = [], {}
     teams = defaultdict(list)
+    event_names = {}
     invalid = set()
     for eid, tid, key, tag, decision in db.execute(
         """
@@ -52,7 +62,7 @@ def calculate(db, start, end):
         (start, end),
     ):
         teams[eid, tid].append(key)
-        names[key] = tag.strip()
+        event_names[eid, key] = tag.strip()
         if decision in ("ignored", "unassigned"):
             invalid.add((eid, tid))
     wins, losses, skips = Counter(), Counter(), Counter()
@@ -60,9 +70,11 @@ def calculate(db, start, end):
     opponents = defaultdict(set)
     last = {}
     # Source set IDs are not completion times. Use stable within-event ordering.
-    for date, eid, w, l, dq in db.execute(
+    valid = []
+    active = defaultdict(set)
+    for date, eid, title, w, l, dq in db.execute(
         """
-        select e.date,e.id,s.winner,s.loser,s.dq from doubles_sets s
+        select e.date,e.id,e.name,s.winner,s.loser,s.dq from doubles_sets s
         join doubles_events e on e.id=s.event_id where e.date between ? and ?
         order by e.date,e.id,cast(s.set_id as integer),s.set_id""",
         (start, end),
@@ -77,19 +89,28 @@ def calculate(db, start, end):
         if len(a) != 2 or len(b) != 2 or len(set(a + b)) != 4:
             skips["invalid"] += 1
             continue
-        update(players, a, b)
-        update(partners, (a,), (b,))
+        if ALTERNATE_DOUBLES.search(title.split(" - ", 1)[-1]):
+            skips["alternate format"] += 1
+            continue
+        valid.append((date, eid, a, b))
+        active[eid].update((a, b))
+    for date, eid, a, b in valid:
+        if len(active[eid]) < MIN_ACTIVE_TEAMS:
+            skips["small bracket"] += 1
+            continue
+        for key in a + b:
+            names[key] = event_names[eid, key]
+        matches.append((a, b))
         wins[a] += 1
         losses[b] += 1
         for side, other in ((a, b), (b, a)):
             events[side].add(eid)
             opponents[side].add(other)
             last[side] = date
+    players = colley(matches)
+    partners = colley(((a,), (b,)) for a, b in matches)
     rows = []
     for team, played in events.items():
-        mean = sum(players[p][0] for p in team)
-        sd = math.sqrt(sum(players[p][1] for p in team))
-        pm, pv = partners[team]
         rows.append(
             {
                 "player_1": names[team[0]],
@@ -99,10 +120,8 @@ def calculate(db, start, end):
                 "losses": losses[team],
                 "opponents": len(opponents[team]),
                 "last_played": last[team],
-                "score": mean - 3 * sd,
-                "mean": mean,
-                "uncertainty": sd,
-                "pair_only_score": pm - 3 * math.sqrt(pv),
+                "score": sum(players[p] for p in team) / 2,
+                "pair_only_score": partners[team],
                 "id_1": team[0],
                 "id_2": team[1],
             }
@@ -134,7 +153,7 @@ def export(rows, path, minimum):
             r["rank"] = rank
             writer.writerow(
                 {
-                    k: round(v, 3)
+                    k: round(v, 4)
                     if isinstance(v, float)
                     else "'" + v
                     if isinstance(v, str) and v.startswith(("=", "+", "-", "@"))
@@ -157,9 +176,9 @@ if __name__ == "__main__":
         args.start,
         args.end,
     )
-    export(results, folder / "teams-trueskill.csv", 3)
-    export(results, folder / "teams-trueskill-all.csv", 1)
-    with (folder / "teams-trueskill.csv").open(newline="") as source:
+    export(results, folder / "teams-colley.csv", 3)
+    export(results, folder / "teams-colley-all.csv", 1)
+    with (folder / "teams-colley.csv").open(newline="") as source:
         pairs = sorted(csv.DictReader(source), key=lambda r: int(r["pair_only_rank"]))
     with (folder / "pair-only.csv").open("w", newline="") as output:
         writer = csv.DictWriter(
