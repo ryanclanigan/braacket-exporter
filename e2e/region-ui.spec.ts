@@ -469,6 +469,57 @@ test("identity reconcile UI reports and repairs mixed and duplicate league ident
   await expect(page.locator("#reconcile-multiple-groups")).toContainText("No groups found.");
 });
 
+test("public API reference downloads both league archives", async ({page}) => {
+  await page.goto(serverURL + "/api/v1");
+  for (const [name, league] of [["CO Melee ZIP", "comelee"], ["Amateur ZIP", "comeleeammy"]]) {
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("link", {name, exact: true}).click(),
+    ]);
+    expect(file.suggestedFilename()).toBe("tourknee-" + league + ".zip");
+    expect(await file.failure()).toBeNull();
+  }
+});
+
+test("public API examples load and another origin can revalidate public data", async ({page}) => {
+  await page.goto(serverURL + "/api/v1");
+  const examples = page.locator("#example");
+  const count = await examples.locator("option").count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index++) {
+    await examples.selectOption({index});
+    const request = new URL(await page.locator("#request").innerText());
+    expect(request.pathname).toMatch(/^\/api\/v1\/(rankings|players|events)$/);
+    await page.route(request.href, route => route.fulfill({json: {data: [{id: "singles:1"}]}}), {times: 1});
+    await page.getByRole("button", {name: "Run request"}).click();
+    await expect(page.locator("#status")).toHaveText("HTTP 200");
+    await expect(page.locator("#output")).toContainText("singles:1");
+  }
+
+  // Run a second origin on loopback to exercise real CORS and conditional GETs.
+  const {createServer} = await import("node:http");
+  const consumer = createServer((_req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end("<title>External consumer</title>");
+  });
+  await new Promise<void>(resolve => consumer.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = consumer.address();
+    if (!address || typeof address === "string") throw new Error("No listener");
+    await page.goto("http://127.0.0.1:" + address.port);
+    const statuses = await page.evaluate(async url => {
+      const result = await fetch(url);
+      const etag = result.headers.get("ETag");
+      if (!etag) throw new Error("Missing public ETag");
+      const again = await fetch(url, {headers: {"If-None-Match": etag}});
+      return [result.status, again.status];
+    }, serverURL + "/api/v1/events?limit=1");
+    expect(statuses).toEqual([200, 304]);
+  } finally {
+    consumer.close();
+  }
+});
+
 test("public filters and keyboard matchup lookup share the selected period", async ({ page }) => {
   await page.setViewportSize({width: 390, height: 800});
   await page.route("**/api/saved-rankings?*", route => route.fulfill({json: {savedRankings: []}}));
