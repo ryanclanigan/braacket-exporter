@@ -49,7 +49,7 @@ window.createMatchupPicker = function (root) {
       status.textContent = 'Searching all players…';
       state.timer = setTimeout(async () => {
         try {
-          const response = await fetch(`api/players?${new URLSearchParams({search:query,limit:50})}`);
+          const response = await leagueFetch(`api/ranking-players?${new URLSearchParams({search:query,limit:50})}`);
           if (!response.ok) throw new Error('Search failed');
           const data = await response.json();
           if (version !== state.version || ranking !== generation) return;
@@ -75,7 +75,7 @@ window.createMatchupPicker = function (root) {
     result.setAttribute('aria-busy', 'true');
     const params = new URLSearchParams({...filters, playerId:first.value, opponentId:second.value});
     try {
-      const response = await fetch(`api/matchup-events?${params}`);
+      const response = await leagueFetch(`api/matchup-events?${params}`);
       if (!response.ok) throw new Error('Could not load head-to-head. Select Compare to retry.');
       const data = await response.json();
       if (current !== request) return;
@@ -131,20 +131,23 @@ window.createMatchupPicker = function (root) {
     result.textContent = 'Loading players…';
     try {
       let players = data.players || [];
-      // Live rankings are paginated. Load the whole eligible roster, not just
-      // the visible page. Saved snapshots are supplied in full by the caller.
+      // Load roster pages without head-to-head records for the player picker.
       if (players.length < data.totalPlayers || Number(data.offset) > 0) {
-        players = [];
-        let offset = 0;
-        while (offset < data.totalPlayers) {
-          const params = new URLSearchParams({...filters,system:data.system,minTournaments:data.minTournaments,offset,limit:100,includeRecords:false});
-          const response = await fetch(`api/rankings?${params}`);
+        players = Number(data.offset) > 0 ? [] : [...players];
+        const savedID = data.savedRankingId;
+        const endpoint = savedID ? `api/saved-rankings/${savedID}` : "api/rankings";
+        while (players.length < data.totalPlayers) {
+          const params = new URLSearchParams({
+            ...filters, system:data.system, minTournaments:data.minTournaments,
+            offset:players.length, limit:50, includeRecords:false,
+          });
+          const response = await leagueFetch(`${endpoint}?${params}`);
           if (!response.ok) throw new Error('Could not load players.');
-          const page = await response.json();
+          const result = await response.json();
+          const page = savedID ? result.snapshot : result;
           if (current !== generation) return;
           if (!page.players?.length) throw new Error('Could not load the full ranking.');
           players.push(...page.players);
-          offset += page.players.length;
         }
       }
       if (current !== generation) return;

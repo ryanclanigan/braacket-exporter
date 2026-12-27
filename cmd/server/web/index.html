@@ -13,10 +13,15 @@
         <div>
           <p class="eyebrow">Ranking Ops</p>
           <h1>Tourknee</h1>
-          <p class="lede">
-            Fast admin-facing rankings, import visibility, and a UI that is built for reading league data instead of waiting on it.
-          </p>
+          <label class="league-picker">League
+          <select id="league-choice">
+            <option value="comelee">CO Melee</option>
+            <option value="comeleeammy">CO Melee Amateur</option>
+          </select>
+        </label><p><a id="league-ranking" href="ranking">Public rankings ↗</a></p>
+          <p class="muted">Player identities and regions are shared across leagues.</p>
         </div>
+        <form action="logout" method="post"><button class="button-secondary">Sign out</button></form>
         <nav class="sidebar-nav">
           <a href="#overview">Overview</a>
           <a href="#rankings">Rankings</a>
@@ -41,6 +46,10 @@
           </div>
           <div class="panel-body">
             <div id="overview-cards" class="stats-grid"></div>
+            <div class="league-points-setting">
+              <label><input type="checkbox" id="show-attendance-points" disabled /> Show attendance points on public rankings</label>
+              <span class="muted" role="status" id="points-status"></span>
+            </div>
           </div>
         </section>
 
@@ -66,6 +75,10 @@
                 <label>
                   Snapshot Name
                   <input type="text" name="name" placeholder="Summer 2026 Elo" required />
+                </label>
+                <label id="snapshot-doubles">
+                  Min. doubles events together
+                  <input type="number" name="doublesMinTournaments" value="5" min="1" required />
                 </label>
                 <button type="submit" class="button-secondary">Save Snapshot</button>
               </form>
@@ -148,19 +161,31 @@
           </div>
           <div class="panel-body">
             <div id="sync-summary" class="callout">Loading sync status...</div>
-            <div class="sync-admin-actions">
-              <button id="sync-discover" class="button-secondary" type="button">Discover</button>
-              <button id="sync-run-queue" class="button-secondary" type="button">Run Queue Sync</button>
-              <button id="sync-discover-run" class="button-primary" type="button">Discover + Sync</button>
-            </div>
             <div id="sync-state-cards" class="stats-grid sync-stats"></div>
+            <section class="parry-series collapsible-block" aria-labelledby="parry-series-heading">
+              <div class="subsection-header block-header">
+                <div>
+                  <strong id="parry-series-heading">Parry series prefixes</strong>
+                  <span id="parry-series-status" class="muted">Loading Parry sync status…</span>
+                </div>
+                <button id="sync-parry-now" class="button-primary" type="button">Sync Parry Now</button>
+              </div>
+              <p id="parry-sync-feedback" class="callout muted" role="status" hidden></p>
+              <ul id="parry-series-prefixes" class="parry-series-prefixes" aria-labelledby="parry-series-heading" hidden></ul>
+              <form id="parry-prefix-form" class="parry-prefix-form">
+                <label>Parry event URL or existing prefix
+                  <input name="value" type="text" maxlength="512" required />
+                </label>
+                <button class="button-secondary" type="submit">Track series</button>
+              </form>
+              <p id="parry-prefix-feedback" class="muted" role="status" hidden></p>
+            </section>
 
             <div class="sync-grid">
               <section class="sync-column collapsible-block is-collapsed">
                 <div class="subsection-header block-header">
                   <div>
                     <strong>Recent Runs</strong>
-                    <span class="muted">Latest discovery and queue activity</span>
                   </div>
                   <button class="button-tertiary block-toggle" type="button" data-toggle-block aria-expanded="false">Expand</button>
                 </div>
@@ -359,12 +384,39 @@
       </main>
     </div>
 
+    <script src="league.js"></script>
     <script src="matchup-picker.js"></script>
     <script type="module">
       const matchupPicker = createMatchupPicker(document.querySelector("#ranking-matchup-picker"));
+      const pointsToggle = document.querySelector("#show-attendance-points");
+      const pointsStatus = document.querySelector("#points-status");
+      async function syncPointsSetting(save) {
+        pointsToggle.disabled = true;
+        pointsStatus.textContent = save ? "Saving…" : "";
+        try {
+          const response = await leagueFetch("api/league-settings", save ? {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({showAttendancePoints: pointsToggle.checked})
+          } : {});
+          if (!response.ok) throw new Error();
+          pointsToggle.checked = (await response.json()).showAttendancePoints;
+          pointsStatus.textContent = save ? "Saved for this league." : "";
+          pointsToggle.disabled = false;
+        } catch {
+          if (save) pointsToggle.checked = !pointsToggle.checked;
+          pointsToggle.disabled = !save;
+          pointsStatus.textContent = save ? "Could not save. Try again." : "Could not load settings. Refresh to retry.";
+        }
+      }
+      pointsToggle.addEventListener("change", () => syncPointsSetting(true));
+      void syncPointsSetting(false);
       const overviewCards = document.querySelector("#overview-cards");
       const syncSummary = document.querySelector("#sync-summary");
       const syncStateCards = document.querySelector("#sync-state-cards");
+      const parrySeriesStatus = document.querySelector("#parry-series-status");
+      const parrySeriesPrefixes = document.querySelector("#parry-series-prefixes");
+      const parryPrefixForm = document.querySelector("#parry-prefix-form");
+      const parryPrefixFeedback = document.querySelector("#parry-prefix-feedback");
       const syncRunRows = document.querySelector("#sync-run-rows");
       const syncTournamentRows = document.querySelector("#sync-tournament-rows");
       const syncActionFeedback = document.querySelector("#sync-action-feedback");
@@ -382,6 +434,9 @@
       const rankingRows = document.querySelector("#ranking-rows");
       const rankingTableWrap = document.querySelector("#ranking-table-wrap");
       const savedRankingForm = document.querySelector("#saved-ranking-form");
+      if (activeLeague !== "comelee") document.querySelector("#snapshot-doubles").remove();
+      else document.querySelector("#saved-ranking-feedback").textContent =
+        "Save singles and all three doubles rankings for the dates and tournament filter below. Refresh Snapshot recalculates all four. Only the default snapshot can refresh automatically.";
       const savedRankingFeedback = document.querySelector("#saved-ranking-feedback");
       const savedRankingList = document.querySelector("#saved-ranking-list");
       const playerResults = document.querySelector("#player-results");
@@ -396,9 +451,8 @@
       const regionAssignForm = document.querySelector("#region-assign-form");
       const refreshOverviewButton = document.querySelector("#refresh-overview");
       const refreshSyncButton = document.querySelector("#refresh-sync");
-      const syncDiscoverButton = document.querySelector("#sync-discover");
-      const syncRunQueueButton = document.querySelector("#sync-run-queue");
-      const syncDiscoverRunButton = document.querySelector("#sync-discover-run");
+      const syncParryButton = document.querySelector("#sync-parry-now");
+      const parrySyncFeedback = document.querySelector("#parry-sync-feedback");
       const refreshReconcileButton = document.querySelector("#refresh-reconcile");
       const previousPageButton = document.querySelector("#previous-page");
       const nextPageButton = document.querySelector("#next-page");
@@ -424,7 +478,6 @@
       const syncState = {
         selectedBraacketId: "",
         selectedSourcePageId: 0,
-        pollTimer: 0,
         actionCount: 0,
       };
 
@@ -475,6 +528,20 @@
       function renderSyncSummary(data) {
         const queueStates = Array.isArray(data.queueStates) ? data.queueStates : [];
         const latestRun = data.latestRun;
+        const prefixes = Array.isArray(data.parrySeriesPrefixes) ? data.parrySeriesPrefixes : [];
+        const schedule = data.nightlyParryEnabled
+          ? "Nightly at 11:55 p.m. Mountain Time"
+          : "Nightly sync is off";
+        parrySeriesStatus.textContent = prefixes.length ? schedule : `${schedule} · No Parry series tracked yet`;
+        parrySeriesPrefixes.hidden = prefixes.length === 0;
+        parrySeriesPrefixes.innerHTML = prefixes.map(({ name, prefix }) => `
+          <li>
+            <strong>${escapeHTML(name)}</strong>
+            <code>${escapeHTML(prefix)}</code>
+            <button type="button" class="button-tertiary" data-untrack-parry="${escapeHTML(prefix)}"
+              aria-label="Remove ${escapeHTML(name)} from tracking">Remove</button>
+          </li>
+        `).join("");
         syncSummary.innerHTML = latestRun
           ? `
             <strong>Latest run:</strong> ${escapeHTML(latestRun.mode)} is <strong>${escapeHTML(latestRun.status)}</strong>.
@@ -846,6 +913,12 @@
           .join("");
       }
 
+      function doublesSnapshotLink(item) {
+        if (activeLeague !== "comelee") return "";
+        if (item.doublesTeams == null) return '<div class="muted">Singles only · Refresh to capture imported doubles</div>';
+        return `<div class="muted"><a href="ranking?league=comelee&amp;format=doubles&amp;snapshot=${Number(item.id)}">View doubles</a> · ${item.doublesTeams} teams · min ${item.doublesMinTournaments} events together</div>`;
+      }
+
       function renderSavedRankings(data) {
         const items = Array.isArray(data.savedRankings) ? data.savedRankings : [];
         savedRankingList.innerHTML = items.length
@@ -862,8 +935,15 @@
                         ${item.tournamentNameLike ? `filter ${escapeHTML(item.tournamentNameLike)} • ` : ""}saved ${formatDateTime(item.savedAt)} • generated ${formatDateTime(item.generatedAt)}
                       </div>
                       <div class="muted">${item.totalPlayers} saved player${item.totalPlayers === 1 ? "" : "s"}</div>
+                      ${item.isDefault ? `
+                        <label style="display:flex;align-items:center;gap:0.5rem">
+                          <input style="width:auto" type="checkbox" data-auto-refresh="${item.id}" ${item.autoRefresh ? "checked" : ""}>
+                          Auto-refresh after nightly Parry sync
+                        </label>
+                        <div class="muted">${data.nightlyParryEnabled ? "Uses the saved dates and filters. Changing the default turns this off." : "Nightly Parry sync is disabled on this server."}</div>` : ""}
                     </div>
                     <div class="stack-actions">
+                      ${doublesSnapshotLink(item)}
                       <button class="button-secondary" type="button" data-saved-open="${item.id}">Open</button>
                       <button class="button-secondary" type="button" data-saved-default="${item.id}" data-saved-is-default="${item.isDefault ? "true" : "false"}">
                         ${item.isDefault ? "Clear Default" : "Make Default"}
@@ -1030,7 +1110,7 @@
 
       async function loadOverview() {
         overviewCards.innerHTML = `<div class="muted">Loading overview...</div>`;
-        const response = await fetch(apiPath("overview"));
+        const response = await leagueFetch(apiPath("overview"));
         const data = await response.json();
         renderOverview(data);
       }
@@ -1038,14 +1118,20 @@
       async function loadSyncSummary() {
         syncSummary.textContent = "Loading sync status...";
         syncStateCards.innerHTML = "";
-        const response = await fetch(apiPath("sync/summary"));
-        const data = await response.json();
-        renderSyncSummary(data);
+        try {
+          const response = await leagueFetch(apiPath("sync/summary"));
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Unable to load sync status.");
+          renderSyncSummary(data);
+        } catch (error) {
+          parrySeriesStatus.textContent = "Unavailable. Refresh to try again.";
+          throw error;
+        }
       }
 
       async function loadSyncRuns() {
         syncRunRows.innerHTML = `<tr><td colspan="4" class="muted">Loading runs...</td></tr>`;
-        const response = await fetch(apiPath("sync/runs?limit=8"));
+        const response = await leagueFetch(apiPath("sync/runs?limit=8"));
         const data = await response.json();
         renderSyncRuns(data);
       }
@@ -1054,7 +1140,7 @@
         syncTournamentRows.innerHTML = `<tr><td colspan="5" class="muted">Loading tournaments...</td></tr>`;
         const params = new URLSearchParams(new FormData(syncFilterForm));
         params.set("limit", "25");
-        const response = await fetch(apiPath(`sync/tournaments?${params.toString()}`));
+        const response = await leagueFetch(apiPath(`sync/tournaments?${params.toString()}`));
         const data = await response.json();
         renderSyncTournaments(data);
         if (syncState.selectedBraacketId) {
@@ -1085,41 +1171,36 @@
       }
 
       function setSyncButtonsDisabled(disabled) {
-        [syncDiscoverButton, syncRunQueueButton, syncDiscoverRunButton, refreshSyncButton].forEach((button) => {
+        [syncParryButton, refreshSyncButton].forEach((button) => {
           if (button) {
             button.disabled = disabled;
           }
         });
       }
 
-      function startSyncPolling() {
+      function beginSyncAction() {
         syncState.actionCount += 1;
         setSyncButtonsDisabled(true);
-        if (!syncState.pollTimer) {
-          syncState.pollTimer = window.setInterval(() => {
-            void refreshSyncLiveState();
-          }, 2000);
-        }
-        void refreshSyncLiveState();
       }
 
-      function stopSyncPolling() {
-        syncState.actionCount = Math.max(0, syncState.actionCount - 1);
+      async function finishSyncAction() {
+        syncState.actionCount -= 1;
         if (syncState.actionCount > 0) {
           return;
         }
-        if (syncState.pollTimer) {
-          window.clearInterval(syncState.pollTimer);
-          syncState.pollTimer = 0;
+        try {
+          await refreshSyncLiveState();
+        } finally {
+          if (syncState.actionCount === 0) {
+            setSyncButtonsDisabled(false);
+          }
         }
-        setSyncButtonsDisabled(false);
-        void refreshSyncLiveState();
       }
 
       async function loadReconcileReport() {
         reconcileMultipleGroups.innerHTML = `<div class="muted">Loading reconcile report...</div>`;
         reconcileMixedGroups.innerHTML = `<div class="muted">Loading reconcile report...</div>`;
-        const response = await fetch(apiPath("reconcile/report?limit=50"));
+        const response = await leagueFetch(apiPath("reconcile/report?limit=50"));
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "Failed to load reconcile report");
@@ -1134,7 +1215,7 @@
         syncAttemptList.innerHTML = "";
         syncSourcePageList.innerHTML = "";
         resetSourcePreview();
-        const response = await fetch(apiPath(`sync/tournament?braacketId=${encodeURIComponent(braacketId)}`));
+        const response = await leagueFetch(apiPath(`sync/tournament?braacketId=${encodeURIComponent(braacketId)}`));
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "Failed to load tournament detail");
@@ -1146,7 +1227,7 @@
         syncState.selectedSourcePageId = sourcePageID;
         syncSourcePreviewMeta.textContent = `Loading source page #${sourcePageID}...`;
         syncSourcePreviewCode.textContent = "";
-        const response = await fetch(apiPath(`sync/source-page?id=${encodeURIComponent(sourcePageID)}`));
+        const response = await leagueFetch(apiPath(`sync/source-page?id=${encodeURIComponent(sourcePageID)}`));
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "Failed to load source page preview");
@@ -1158,7 +1239,7 @@
       }
 
       async function runSyncAction(action, payload) {
-        const response = await fetch(apiPath(`sync/${action}`), {
+        const response = await leagueFetch(apiPath(`sync/${action}`), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -1170,19 +1251,8 @@
         return data;
       }
 
-      async function runSyncAdminAction(action) {
-        const response = await fetch(apiPath(`sync/${action}`), {
-          method: "POST",
-        });
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error || `Failed to ${action}`);
-        }
-        return data;
-      }
-
       async function runReconcileAction(action, payload) {
-        const response = await fetch(apiPath(`reconcile/${action}`), {
+        const response = await leagueFetch(apiPath(`reconcile/${action}`), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -1211,7 +1281,7 @@
         params.set("offset", String(rankingState.offset));
         params.set("includeRecords", "true");
         try {
-          const response = await fetch(apiPath(`rankings?${params.toString()}`));
+          const response = await leagueFetch(apiPath(`rankings?${params.toString()}`));
           const data = await response.json();
           if (requestId !== rankingState.requestId) {
             return;
@@ -1226,7 +1296,7 @@
 
       async function loadSavedRankings() {
         savedRankingList.innerHTML = `<div class="muted">Loading saved rankings...</div>`;
-        const response = await fetch(apiPath("saved-rankings"));
+        const response = await leagueFetch(apiPath("saved-rankings"));
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "Failed to load saved rankings");
@@ -1238,7 +1308,10 @@
       async function saveCurrentRankingSnapshot(name) {
         const payload = rankingPayloadFromForm();
         payload.name = name;
-        const response = await fetch(apiPath("saved-rankings"), {
+        if (activeLeague === "comelee") {
+          payload.doublesMinTournaments = savedRankingForm.elements.doublesMinTournaments.valueAsNumber;
+        }
+        const response = await leagueFetch(apiPath("saved-rankings"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -1251,7 +1324,7 @@
       }
 
       async function openSavedRanking(id) {
-        const response = await fetch(apiPath(`saved-rankings/${id}`));
+        const response = await leagueFetch(apiPath(`saved-rankings/${id}`));
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "Failed to open saved ranking");
@@ -1266,7 +1339,7 @@
       }
 
       async function setSavedRankingDefault(id) {
-        const response = await fetch(apiPath(`saved-rankings/${id}/default`), {
+        const response = await leagueFetch(apiPath(`saved-rankings/${id}/default`), {
           method: "POST",
         });
         const data = await response.json();
@@ -1277,7 +1350,7 @@
       }
 
       async function clearSavedRankingDefault(id) {
-        const response = await fetch(apiPath(`saved-rankings/${id}/default`), {
+        const response = await leagueFetch(apiPath(`saved-rankings/${id}/default`), {
           method: "DELETE",
         });
         const data = await response.json();
@@ -1288,7 +1361,7 @@
       }
 
       async function refreshSavedRanking(id) {
-        const response = await fetch(apiPath(`saved-rankings/${id}/refresh`), {
+        const response = await leagueFetch(apiPath(`saved-rankings/${id}/refresh`), {
           method: "POST",
         });
         const data = await response.json();
@@ -1299,7 +1372,7 @@
       }
 
       async function deleteSavedRanking(id) {
-        const response = await fetch(apiPath(`saved-rankings/${id}`), {
+        const response = await leagueFetch(apiPath(`saved-rankings/${id}`), {
           method: "DELETE",
         });
         const data = await response.json();
@@ -1380,7 +1453,7 @@
           params.set("tournamentNameLike", tournamentNameLike);
         }
 
-        const response = await fetch(apiPath(`player-events?${params.toString()}`));
+        const response = await leagueFetch(apiPath(`player-events?${params.toString()}`));
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "Failed to load player events");
@@ -1391,7 +1464,7 @@
       async function loadPlayers() {
         playerResults.innerHTML = `<div class="muted">Loading players...</div>`;
         const params = new URLSearchParams(new FormData(playerForm));
-        const response = await fetch(apiPath(`players?${params.toString()}`));
+        const response = await leagueFetch(apiPath(`players?${params.toString()}`));
         const data = await response.json();
         renderPlayers(data);
       }
@@ -1400,20 +1473,20 @@
         regionSearchResults.innerHTML = `<div class="muted">Loading players...</div>`;
         const params = new URLSearchParams(new FormData(regionSearchForm));
         params.set("limit", "20");
-        const response = await fetch(apiPath(`players?${params.toString()}`));
+        const response = await leagueFetch(apiPath(`players?${params.toString()}`));
         const data = await response.json();
         renderRegionSearch(data);
       }
 
       async function loadRegions() {
         regionList.innerHTML = `<div class="muted">Loading regions...</div>`;
-        const response = await fetch(apiPath("regions"));
+        const response = await leagueFetch(apiPath("regions"));
         const data = await response.json();
         renderRegions(data);
       }
 
       async function assignRegion(payload) {
-        const response = await fetch(apiPath("regions/assign"), {
+        const response = await leagueFetch(apiPath("regions/assign"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -1426,7 +1499,7 @@
       }
 
       async function unassignRegion(playerId) {
-        const response = await fetch(apiPath("regions/unassign"), {
+        const response = await leagueFetch(apiPath("regions/unassign"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ playerId }),
@@ -1439,7 +1512,7 @@
       }
 
       async function deleteRegion(region) {
-        const response = await fetch(apiPath("regions/delete"), {
+        const response = await leagueFetch(apiPath("regions/delete"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ region }),
@@ -1465,7 +1538,7 @@
           try {
             const data = await saveCurrentRankingSnapshot(name);
             savedRankingFeedback.textContent = `Saved snapshot ${data.savedRanking.name}.`;
-            savedRankingForm.reset();
+            savedRankingForm.elements.namedItem("name").value = "";
             await loadSavedRankings();
           } catch (error) {
             savedRankingFeedback.textContent = error instanceof Error ? error.message : String(error);
@@ -1560,58 +1633,59 @@
         void loadSyncDiagnostics();
       });
 
-      syncDiscoverButton.addEventListener("click", () => {
-        if (!window.confirm("Run tournament discovery against the league listing now?")) {
-          return;
+      async function changeParryTracking(value, remove) {
+        const inputs = [...parryPrefixForm.elements];
+        inputs.forEach((input) => { input.disabled = true; });
+        parrySeriesPrefixes.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+        parryPrefixFeedback.hidden = false;
+        parryPrefixFeedback.textContent = remove ? "Removing series…" : "Adding series…";
+        try {
+          const path = remove ? `sync/parry-prefixes?${new URLSearchParams({ prefix: value })}` : "sync/parry-prefixes";
+          const options = remove ? { method: "DELETE" } : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ value }),
+          };
+          const response = await leagueFetch(apiPath(path), options);
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Unable to update Parry tracking.");
+          if (!remove) parryPrefixForm.reset();
+          parryPrefixFeedback.textContent = remove ? `Removed ${data.prefix}.` : `Tracking ${data.prefix}.`;
+          await loadSyncSummary();
+        } catch (error) {
+          parryPrefixFeedback.textContent = error.message;
+        } finally {
+          inputs.forEach((input) => { input.disabled = false; });
+          parrySeriesPrefixes.querySelectorAll("button").forEach((button) => { button.disabled = false; });
         }
-        syncActionFeedback.textContent = "Running discovery...";
-        void (async () => {
-          startSyncPolling();
-          try {
-            const data = await runSyncAdminAction("discover");
-            syncActionFeedback.textContent = data.summary || `Discovered ${data.discoveredCount || 0} tournament(s).`;
-          } catch (error) {
-            syncActionFeedback.textContent = error instanceof Error ? error.message : String(error);
-          } finally {
-            stopSyncPolling();
-          }
-        })();
+      }
+
+      parryPrefixForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const value = parryPrefixForm.elements.value.value.trim();
+        if (value) void changeParryTracking(value, false);
+      });
+      parrySeriesPrefixes.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-untrack-parry]");
+        if (button) void changeParryTracking(button.dataset.untrackParry, true);
       });
 
-      syncRunQueueButton.addEventListener("click", () => {
-        if (!window.confirm("Run queue sync across all discovered and queued tournaments now?")) {
-          return;
-        }
-        syncActionFeedback.textContent = "Running queue sync...";
-        void (async () => {
-          startSyncPolling();
-          try {
-            const data = await runSyncAdminAction("run");
-            syncActionFeedback.textContent = data.summary || "Queue sync completed.";
-          } catch (error) {
-            syncActionFeedback.textContent = error instanceof Error ? error.message : String(error);
-          } finally {
-            stopSyncPolling();
+      syncParryButton.addEventListener("click", async () => {
+        parrySyncFeedback.hidden = false;
+        parrySyncFeedback.textContent = "Checking Parry for completed events…";
+        beginSyncAction();
+        try {
+          const response = await leagueFetch(apiPath("sync/parry-series"), { method: "POST" });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.error || "Unable to sync Parry.");
           }
-        })();
-      });
-
-      syncDiscoverRunButton.addEventListener("click", () => {
-        if (!window.confirm("Run discovery first and then drain the queue now?")) {
-          return;
+          parrySyncFeedback.textContent = data.summary;
+        } catch (error) {
+          parrySyncFeedback.textContent = error instanceof Error ? error.message : String(error);
+        } finally {
+          await finishSyncAction();
         }
-        syncActionFeedback.textContent = "Running discovery and queue sync...";
-        void (async () => {
-          startSyncPolling();
-          try {
-            const data = await runSyncAdminAction("discover-run");
-            syncActionFeedback.textContent = data.summary || "Discovery and queue sync completed.";
-          } catch (error) {
-            syncActionFeedback.textContent = error instanceof Error ? error.message : String(error);
-          } finally {
-            stopSyncPolling();
-          }
-        })();
       });
 
       refreshReconcileButton.addEventListener("click", () => {
@@ -1695,7 +1769,7 @@
 
         syncActionFeedback.textContent = `${humanizeState(action)} ${target}...`;
         void (async () => {
-          startSyncPolling();
+          beginSyncAction();
           try {
             await runSyncAction(action, { braacketId: target, force });
             syncActionFeedback.textContent =
@@ -1707,9 +1781,31 @@
           } catch (error) {
             syncActionFeedback.textContent = error instanceof Error ? error.message : String(error);
           } finally {
-            stopSyncPolling();
+            await finishSyncAction();
           }
         })();
+      });
+
+      savedRankingList.addEventListener("change", async (event) => {
+        const input = event.target.closest("[data-auto-refresh]");
+        if (!input) return;
+        input.disabled = true;
+        try {
+          const response = await leagueFetch(apiPath(`saved-rankings/${input.dataset.autoRefresh}/auto-refresh`), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: input.checked }),
+          });
+          if (!response.ok) throw new Error("Could not update auto-refresh. Reload to check the current default.");
+          savedRankingFeedback.textContent = input.checked
+            ? "The default snapshot will refresh after successful nightly Parry syncs."
+            : "Automatic refresh is off.";
+        } catch (error) {
+          input.checked = !input.checked;
+          savedRankingFeedback.textContent = error.message;
+        } finally {
+          input.disabled = false;
+        }
       });
 
       savedRankingList.addEventListener("click", (event) => {
@@ -1955,6 +2051,7 @@
       }
 
       function applyRankingFormValues(data) {
+        if (activeLeague === "comelee") savedRankingForm.elements.doublesMinTournaments.value = data.doublesMinTournaments || 5;
         rankingForm.elements.system.value = String(data.system || "colley");
         rankingForm.elements.startDate.value = String(data.startDate || "");
         rankingForm.elements.endDate.value = String(data.endDate || "");
