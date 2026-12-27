@@ -62,18 +62,20 @@ func loadAdminAuth(path string) (*adminAuth, error) {
 	return a, nil
 }
 
-// Public access is limited to exact read routes used by the rankings UI.
+// Public access is limited to exact read routes for rankings and the public API.
 // New handlers and all mutations require a session by default.
 func publicRead(r *http.Request) bool {
 	if r.Method != "GET" && r.Method != "HEAD" {
 		return false
 	}
 	switch r.URL.Path {
-	case "/ranking", "/ranking.html", "/ranking/", "/league.js", "/app.css", "/ranking.css", "/matchup-picker.js", "/doubles.js", "/assets/tourknee-mark.svg",
+	case "/api/v1", "/api/v1/", "/api/v1/openapi.json",
+		"/ranking", "/ranking.html", "/ranking/", "/league.js", "/app.css", "/ranking.css", "/matchup-picker.js", "/doubles.js", "/assets/tourknee-mark.svg",
 		"/api/health", "/api/attendance", "/api/player-events", "/api/matchup-events", "/api/ranking-players", "/api/rankings", "/api/doubles-rankings", "/api/saved-rankings":
 		return true
 	}
-	return savedRead.MatchString(r.URL.Path)
+	_, v1 := publicV1[r.URL.Path]
+	return v1 || savedRead.MatchString(r.URL.Path)
 }
 
 func localHTTP(r *http.Request) bool {
@@ -103,7 +105,7 @@ func guestRead(r *http.Request) bool { return r.Context().Value(publicGuest{}) !
 func pagePolicy() string {
 	policy := "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'"
 	inline := regexp.MustCompile(`(?s)<script(?: type="module")?>(.*?)</script>`)
-	for _, file := range []string{"web/login.html", "web/index.html", "web/ranking.html"} {
+	for _, file := range []string{"web/login.html", "web/index.html", "web/ranking.html", "web/api.html"} {
 		page, err := embeddedFiles.ReadFile(file)
 		if err != nil {
 			panic(err)
@@ -123,6 +125,13 @@ func (a *adminAuth) protect(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", policy)
+		if _, ok := publicV1[r.URL.Path]; ok && r.Method == http.MethodOptions {
+			v1Headers(w)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD")
+			w.Header().Set("Access-Control-Allow-Headers", "If-None-Match")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		cookie, err := r.Cookie(sessionName)
 		signedIn := err == nil && a.valid(cookie.Value)
 		if publicRead(r) {

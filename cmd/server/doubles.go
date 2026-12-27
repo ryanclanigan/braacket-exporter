@@ -108,6 +108,11 @@ func (a *app) doublesForPeriod(ctx context.Context, start, end, filter string, m
 	return &board, err
 }
 
+func validDoublesSides(a, b []string) bool {
+	return len(a) == 2 && len(b) == 2 && a[0] != a[1] && b[0] != b[1] &&
+		a[0] != b[0] && a[0] != b[1] && a[1] != b[0] && a[1] != b[1]
+}
+
 func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doublesBoard, error) {
 	board := doublesBoard{System: "colley", MinActiveTeams: minActiveTeams, Individuals: []*doublesIndividual{}, Teams: []*doublesTeam{}}
 	const period = " e.date between ? and ? and instr(lower(e.name),lower(?))>0 "
@@ -161,15 +166,12 @@ func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doubl
 			continue
 		}
 		win, lose := teams[entry{event, w}], teams[entry{event, l}]
-		if len(win) != 2 || len(lose) != 2 {
+		if !validDoublesSides(win, lose) {
 			continue
 		}
 		sort.Strings(win)
 		sort.Strings(lose)
 		a, b := doublesPair(win), doublesPair(lose)
-		if a[0] == a[1] || b[0] == b[1] || a[0] == b[0] || a[0] == b[1] || a[1] == b[0] || a[1] == b[1] {
-			continue
-		}
 		if active[event] == nil {
 			active[event] = map[doublesPair]bool{}
 		}

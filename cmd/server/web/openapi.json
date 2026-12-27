@@ -1,0 +1,126 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Tourknee Colorado Melee API",
+    "version": "1.0.0",
+    "description": "Read-only public rankings and results. No authentication required. For paginated JSON endpoints, read the data array, passing nextOffset as offset with unchanged filters until null. Server URLs are relative to this document."
+  },
+  "servers": [{"url":"./"}],
+  "paths": {
+    "/export.zip": {
+      "get": {
+        "operationId":"downloadLeague",
+        "summary":"Download all public results and published standings for a league",
+        "description":"One consistent database read, cached for up to five minutes. players.jsonl, events.jsonl and sets.jsonl contain one Player, Event or Set per line. Events add format (singles or doubles). Sets add eventId. rankings.json maps available views to {snapshot, data} with the entire Standing array. manifest.json lists version (1), league and numeric counts for players, events, sets and views.",
+        "parameters":[{"$ref":"#/components/parameters/League"},{"name":"If-None-Match","in":"header","schema":{"type":"string"}}],
+        "responses":{
+          "200":{"description":"League ZIP archive","headers":{"ETag":{"schema":{"type":"string"}}},"content":{"application/zip":{"schema":{"type":"string","format":"binary"}}}},
+          "304":{"description":"Archive unchanged"},"default":{"$ref":"#/components/responses/Error"}
+        }
+      }
+    },
+    "/rankings": {
+      "get": {
+        "operationId":"listRankings",
+        "summary":"Current published standings ordered by rank",
+        "parameters":[
+          {"$ref":"#/components/parameters/League"},{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Offset"},
+          {"in":"query","name":"view","schema":{"type":"string","default":"singles","enum":["singles","skill","partnership","individual"]},"description":"The last three views are doubles only. Teams may share players."}
+        ],
+        "responses":{
+          "200":{"description":"Published ranking page","content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/Page"},{"type":"object","required":["data","view","total","snapshot"],"properties":{
+            "data":{"type":"array","items":{"$ref":"#/components/schemas/Standing"}},
+            "view":{"type":"string"},"total":{"type":"integer"},"snapshot":{"$ref":"#/components/schemas/Snapshot"}
+          }}]}}}},
+          "304":{"description":"Page unchanged"},"default":{"$ref":"#/components/responses/Error"}
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "operationId":"listEvents",
+        "summary":"Imported brackets newest first, including events excluded from ratings",
+        "parameters":[
+          {"$ref":"#/components/parameters/League"},{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Offset"},
+          {"in":"query","name":"format","schema":{"type":"string","default":"singles","enum":["singles","doubles"]}},
+          {"in":"query","name":"startDate","description":"Inclusive","schema":{"type":"string","format":"date"}},
+          {"in":"query","name":"endDate","description":"Inclusive","schema":{"type":"string","format":"date"}}
+        ],
+        "responses":{
+          "200":{"description":"Event page","content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/Page"},{"type":"object","required":["format","data"],"properties":{
+            "format":{"type":"string"},"data":{"type":"array","items":{"$ref":"#/components/schemas/Event"}}
+          }}]}}}},
+          "304":{"description":"Page unchanged"},"default":{"$ref":"#/components/responses/Error"}
+        }
+      }
+    },
+    "/sets": {
+      "get": {
+        "operationId":"listSets",
+        "summary":"Played sets for one bracket by set ID, excluding DQs, byes and invalid sides",
+        "parameters":[
+          {"$ref":"#/components/parameters/League"},{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Offset"},
+          {"in":"query","name":"eventId","required":true,"description":"Exact event ID returned by /events for the same league","schema":{"type":"string"}}
+        ],
+        "responses":{
+          "200":{"description":"Set page","content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/Page"},{"type":"object","required":["eventId","data"],"properties":{
+            "eventId":{"type":"string"},"data":{"type":"array","items":{"$ref":"#/components/schemas/Set"}}
+          }}]}}}},
+          "304":{"description":"Page unchanged"},"default":{"$ref":"#/components/responses/Error"}
+        }
+      }
+    },
+    "/players": {
+      "get": {
+        "operationId":"listPlayers",
+        "summary":"Canonical players in the selected league ordered by ID",
+        "parameters":[
+          {"$ref":"#/components/parameters/League"},{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Offset"},
+          {"in":"query","name":"search","description":"Substring of the current tag","schema":{"type":"string"}}
+        ],
+        "responses":{
+          "200":{"description":"Player page","content":{"application/json":{"schema":{"allOf":[{"$ref":"#/components/schemas/Page"},{"type":"object","required":["data"],"properties":{
+            "data":{"type":"array","items":{"$ref":"#/components/schemas/Player"}}
+          }}]}}}},
+          "304":{"description":"Page unchanged"},"default":{"$ref":"#/components/responses/Error"}
+        }
+      }
+    }
+  },
+  "components":{
+    "parameters":{
+      "League":{"in":"query","name":"league","schema":{"type":"string","default":"comelee","enum":["comelee","comeleeammy"]}},
+      "Limit":{"in":"query","name":"limit","schema":{"type":"integer","minimum":1,"maximum":200,"default":50}},
+      "Offset":{"in":"query","name":"offset","schema":{"type":"integer","minimum":0,"maximum":2147483647,"default":0}}
+    },
+    "responses":{
+      "Error":{"description":"400 invalid parameters, 404 unavailable resource or 500 internal error","content":{"application/json":{"schema":{
+        "type":"object","required":["error"],"properties":{"error":{"type":"object","required":["code","message"],"properties":{"code":{"type":"string"},"message":{"type":"string"}}}}
+      }}}}
+    },
+    "schemas":{
+      "Page":{"type":"object","required":["league","limit","offset","nextOffset"],"properties":{
+        "league":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"},"nextOffset":{"type":"integer","nullable":true}
+      }},
+      "Player":{"type":"object","required":["id","name"],"properties":{
+        "id":{"type":"integer","format":"int64","nullable":true,"description":"Canonical player ID or null for unlinked competitors"},"name":{"type":"string"}
+      }},
+      "Side":{"type":"array","minItems":1,"maxItems":2,"items":{"$ref":"#/components/schemas/Player"}},
+      "Snapshot":{"type":"object","required":["id","name","system","startDate","endDate","minTournaments","generatedAt","tournamentNameLike"],"properties":{
+        "id":{"type":"integer"},"name":{"type":"string"},"system":{"type":"string"},"startDate":{"type":"string","format":"date"},"endDate":{"type":"string","format":"date"},
+        "minTournaments":{"type":"integer"},"tournamentNameLike":{"type":"string"},"generatedAt":{"type":"string","format":"date-time"}
+      }},
+      "Standing":{"type":"object","required":["rank","score","players","wins","losses","events"],"properties":{
+        "rank":{"type":"integer"},"score":{"type":"number","format":"double"},"players":{"$ref":"#/components/schemas/Side"},
+        "wins":{"type":"integer"},"losses":{"type":"integer"},"events":{"type":"integer"}
+      }},
+      "Event":{"type":"object","required":["id","name","date","url"],"properties":{
+        "id":{"type":"string"},"name":{"type":"string"},"date":{"type":"string","format":"date"},"url":{"type":"string"}
+      }},
+      "Set":{"type":"object","required":["id","winner","loser","winnerScore","loserScore"],"properties":{
+        "id":{"type":"string","description":"Unique within this bracket"},"winner":{"$ref":"#/components/schemas/Side"},"loser":{"$ref":"#/components/schemas/Side"},
+        "winnerScore":{"type":"integer","nullable":true},"loserScore":{"type":"integer","nullable":true}
+      }}
+    }
+  }
+}

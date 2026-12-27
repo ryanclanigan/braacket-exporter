@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tourknee API · Colorado Melee</title>
+  <link rel="icon" href="../assets/tourknee-mark.svg">
+  <style>
+    * { box-sizing: border-box }
+    body { max-width: 900px; margin: auto; padding: 20px 22px 60px; background: #faf6e9; color: #182924; font: 16px/1.55 system-ui, sans-serif }
+    header, nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px }
+    header { padding: 10px 0; border-top: 2px solid; border-bottom: 4px double }
+    header a:first-child { font: bold italic 32px Georgia, serif; text-decoration: none }
+    a { color: #075b4c; text-underline-offset: 3px }
+    h1 { margin: 28px 0 6px; font: bold 36px Georgia, serif }
+    h2 { font: bold 24px Georgia, serif; margin: 30px 0 8px }
+    p { margin: 6px 0 14px }
+    code, pre { font: 14px/1.6 ui-monospace, monospace; overflow-wrap: anywhere }
+    code { color: #075b4c }
+    pre { padding: 16px; background: #103f35; color: #fffdf4; max-height: 340px; white-space: pre-wrap; overflow: auto }
+    form { border-block: 1px solid #bac9b8; padding: 16px; background: #edeee0 }
+    label { display: block; font-weight: 600; font-size: 14px }
+    select, button { color: inherit; background: #fffdf6; padding: 9px; font: inherit; border: 1px solid #5e796a; border-radius: 4px; min-height: 44px; max-width: 100% }
+    button { background: #075b4c; color: white; cursor: pointer; padding-inline: 18px; font-weight: 600 }
+    button:disabled { opacity: .65 }
+    select { margin-block: 6px }
+    #request { display: block; margin-block: 8px; overflow-wrap: anywhere }
+    details { border-top: 1px solid #bac9b8; padding: 12px 0 }
+    summary { color: #075b4c; cursor: pointer; font-weight: 700 }
+    summary code { margin-right: 1em }
+    :focus-visible { outline: 3px solid #b56726; outline-offset: 2px }
+    @media(max-width:560px) { body { padding: 14px } nav>* { width: 100% } summary code { margin-right: .6em } h1 { font-size: 29px } }
+  </style>
+</head>
+<body>
+  <header><a href="../ranking">Tourknee</a><a href="v1/openapi.json">OpenAPI 3.0 specification</a></header>
+  <main>
+    <h1>Colorado Melee API</h1>
+    <p>Read published standings and imported results for CO Melee and CO Melee Amateur. No account or API key required. Use GET for JSON pages or download a ZIP.</p>
+    <h2>Try a request</h2>
+    <form id="explorer">
+      <nav aria-label="Example request">
+        <label>Example<br><select id="example">
+          <option value="rankings?limit=10">Singles top 10</option>
+          <option value="rankings?view=skill&amp;limit=10">Doubles team skill</option>
+          <option value="rankings?view=partnership&amp;limit=10">Doubles partnerships</option>
+          <option value="rankings?view=individual&amp;limit=10">Doubles players</option>
+          <option value="rankings?league=comeleeammy&amp;limit=10">Amateur top 10</option>
+          <option value="events?limit=5">Recent singles brackets</option>
+          <option value="events?format=doubles&amp;limit=5">Recent doubles brackets</option>
+          <option value="players?search=Dial">Find a player</option>
+        </select></label>
+        <button type="submit">Run request</button>
+      </nav>
+      <a id="request" href="v1/rankings?limit=10">Open the JSON response</a>
+      <p id="status" role="status"></p>
+      <pre id="output" tabindex="0" aria-label="JSON response" hidden></pre>
+      <a id="sets" hidden>See sets for the first bracket</a>
+    </form>
+    <h2>Bulk downloads</h2>
+    <p><a href="v1/export.zip?league=comelee" download>CO Melee ZIP</a> · <a href="v1/export.zip?league=comeleeammy" download>Amateur ZIP</a></p>
+    <p>Each archive includes the full public history for one league. Read <code>players.jsonl</code>, <code>events.jsonl</code> and <code>sets.jsonl</code> one JSON object per line. Events include <code>format</code>. Join each set’s <code>eventId</code> to an event’s <code>id</code>.</p>
+    <p><code>rankings.json</code> contains <code>snapshot</code> and <code>data</code> for each published view. Check counts in <code>manifest.json</code>. The server reuses an archive for up to five minutes.</p>
+    <h2>Reference</h2>
+    <p>Base URL <code id="base">/api/v1/</code></p>
+    <p>Pass <code>league=comelee</code> (default) or <code>league=comeleeammy</code>. Doubles is available for CO Melee only.</p>
+    <details open>
+      <summary><code>/rankings</code> Published standings</summary>
+      <p>Use <code>view=singles</code> (default), <code>skill</code>, <code>partnership</code> or <code>individual</code>. Each row has a rank, one or two players, a score, wins, losses and an event count. Players may appear on multiple teams.</p>
+      <p>The snapshot gives the ranking period, system, event minimum and generation time. Its ID can stay the same after a refresh. No unpublished or historical snapshots are available through this endpoint.</p>
+    </details>
+    <details>
+      <summary><code>/events</code> Imported brackets</summary>
+      <p>Use <code>format=singles</code> (default) or <code>format=doubles</code>. Filter by inclusive <code>startDate</code> and <code>endDate</code> in YYYY-MM-DD format. Results are newest first. Each bracket has its own opaque ID, name, date and source URL.</p>
+      <p>Events include small fields and alternate formats. A listed event may not count toward a ranking. <a href="v1/events?format=doubles&amp;limit=1">Get the latest doubles bracket</a>.</p>
+    </details>
+    <details>
+      <summary><code>/sets</code> Match results for a bracket</summary>
+      <p>Supply <code>eventId</code> from an event, including its prefix, and use the same league. Each set has an ID within that bracket, <code>winner</code> and <code>loser</code> arrays, and corresponding game counts <code>winnerScore</code> and <code>loserScore</code>. A null score means unknown. Results exclude marked DQs, byes and sets without two valid sides. Ordering is by set ID, not play time.</p>
+    </details>
+    <details>
+      <summary><code>/players</code> Player directory</summary>
+      <p>Use <code>search</code> to match part of a current tag. Results are ordered by canonical ID. Use IDs to join records because two players can share a tag. An unlinked competitor can appear in a result with <code>id: null</code>. Never treat those nulls as one person.</p>
+    </details>
+    <h2>Read more than one page</h2>
+    <p>The <code>data</code> array defaults to 50 items. Choose <code>limit</code> from 1 to 200. Keep the same filters and pass <code>nextOffset</code> back as <code>offset</code> until it is null. Imports and snapshot refreshes can change the ordering between requests.</p>
+    <pre id="snippet" tabindex="0" aria-label="JavaScript pagination example"></pre>
+    <h2>HTTP behavior</h2>
+    <p>Cross-origin reads work without credentials. JSON pages are cached for 60 seconds. Send the last <code>ETag</code> as <code>If-None-Match</code> to receive 304 when a page or archive is unchanged.</p>
+    <p>Invalid parameters return 400. Missing events, unavailable views and unknown leagues return 404. Check <code>error.code</code> and <code>error.message</code>. For 500 responses, back off before retrying.</p>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id);
+    const base = new URL("v1/", location.href);
+    byId("base").textContent = base.href;
+    byId("snippet").textContent = `const url = new URL("${base}events?limit=100");
+let offset = 0;
+while (offset !== null) {
+  url.searchParams.set("offset", offset);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  const page = await response.json();
+  for (const event of page.data) console.log(event.id, event.name);
+  offset = page.nextOffset;
+}`;
+    function update() {
+      const url = new URL(byId("example").value, base);
+      byId("request").href = url;
+      byId("request").textContent = url.href;
+      byId("output").hidden = byId("sets").hidden = true;
+      byId("status").textContent = "";
+    }
+    byId("example").addEventListener("change", update);
+    update();
+    byId("explorer").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      button.disabled = byId("example").disabled = true;
+      byId("status").textContent = "Loading…";
+      byId("output").hidden = byId("sets").hidden = true;
+      try {
+        const url = new URL(byId("request").href);
+        const response = await fetch(url);
+        const body = await response.json();
+        byId("status").textContent = "HTTP " + response.status;
+        byId("output").textContent = JSON.stringify(body, null, 2);
+        byId("output").hidden = false;
+        if (url.pathname.endsWith("/events") && body.data?.length) {
+          const sets = new URL("sets", base);
+          sets.searchParams.set("eventId", body.data[0].id);
+          byId("sets").href = sets;
+          byId("sets").hidden = false;
+        }
+      } catch {
+        byId("status").textContent = "Could not load the response. Try again.";
+      } finally {
+        button.disabled = byId("example").disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

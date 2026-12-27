@@ -33,6 +33,7 @@ import (
 var embeddedFiles embed.FS
 
 type app struct {
+	exportCache       v1ExportCache
 	dbPath            string
 	addr              string
 	leagueSlug        string
@@ -314,6 +315,11 @@ func leagueRouter(primary string, handlers map[string]http.Handler) http.Handler
 		}
 		handler := handlers[slug]
 		if handler == nil {
+			if _, ok := publicV1[r.URL.Path]; ok {
+				v1Headers(w)
+				v1Failure(w, v1Missing("Unknown league."))
+				return
+			}
 			http.Error(w, "Unknown league", http.StatusNotFound)
 			return
 		}
@@ -337,6 +343,12 @@ func (a *app) syncLock() *sync.Mutex {
 
 func (server *app) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1", serveV1Docs)
+	mux.HandleFunc("/api/v1/{$}", serveV1Docs)
+	mux.HandleFunc("/api/v1/openapi.json", serveV1Docs)
+	for path := range publicV1 {
+		mux.HandleFunc(path, server.handleV1)
+	}
 	mux.HandleFunc("/api/health", server.handleHealth)
 	mux.HandleFunc("/api/league-settings", server.handleLeagueSettings)
 	mux.HandleFunc("/api/overview", server.handleOverview)
