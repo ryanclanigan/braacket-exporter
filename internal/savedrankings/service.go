@@ -22,49 +22,60 @@ type Query struct {
 }
 
 type Snapshot struct {
-	System             string                   `json:"system"`
-	Status             string                   `json:"status"`
-	StartDate          string                   `json:"startDate"`
-	EndDate            string                   `json:"endDate"`
-	MinTournaments     int                      `json:"minTournaments"`
-	TournamentNameLike string                   `json:"tournamentNameLike,omitempty"`
-	ReturnedPlayers    int                      `json:"returnedPlayers"`
-	TotalPlayers       int                      `json:"totalPlayers"`
-	IncludeRecords     bool                     `json:"includeRecords"`
-	GeneratedAt        string                   `json:"generatedAt"`
-	Players            []map[string]interface{} `json:"players"`
+	Doubles               json.RawMessage          `json:"doubles,omitempty"`
+	DoublesMinTournaments int                      `json:"doublesMinTournaments,omitempty"`
+	System                string                   `json:"system"`
+	Status                string                   `json:"status"`
+	StartDate             string                   `json:"startDate"`
+	EndDate               string                   `json:"endDate"`
+	MinTournaments        int                      `json:"minTournaments"`
+	TournamentNameLike    string                   `json:"tournamentNameLike,omitempty"`
+	ReturnedPlayers       int                      `json:"returnedPlayers"`
+	TotalPlayers          int                      `json:"totalPlayers"`
+	IncludeRecords        bool                     `json:"includeRecords"`
+	GeneratedAt           string                   `json:"generatedAt"`
+	Players               []map[string]interface{} `json:"players"`
 }
 
 type Entry struct {
-	ID        int      `json:"id"`
-	Name      string   `json:"name"`
-	Query     Query    `json:"query"`
-	Snapshot  Snapshot `json:"snapshot"`
-	IsDefault bool     `json:"isDefault"`
-	SavedAt   string   `json:"savedAt"`
-	CreatedAt string   `json:"createdAt"`
+	ID          int      `json:"id"`
+	Name        string   `json:"name"`
+	Query       Query    `json:"query"`
+	Snapshot    Snapshot `json:"snapshot"`
+	IsDefault   bool     `json:"isDefault"`
+	AutoRefresh bool     `json:"autoRefresh"`
+	SavedAt     string   `json:"savedAt"`
+	CreatedAt   string   `json:"createdAt"`
 }
 
 type Summary struct {
-	ID                 int    `json:"id"`
-	Name               string `json:"name"`
-	System             string `json:"system"`
-	StartDate          string `json:"startDate"`
-	EndDate            string `json:"endDate"`
-	MinTournaments     int    `json:"minTournaments"`
-	TournamentNameLike string `json:"tournamentNameLike,omitempty"`
-	SavedAt            string `json:"savedAt"`
-	GeneratedAt        string `json:"generatedAt"`
-	TotalPlayers       int    `json:"totalPlayers"`
-	IsDefault          bool   `json:"isDefault"`
+	DoublesMinTournaments int    `json:"doublesMinTournaments,omitempty"`
+	DoublesTeams          *int   `json:"doublesTeams,omitempty"`
+	ID                    int    `json:"id"`
+	Name                  string `json:"name"`
+	System                string `json:"system"`
+	StartDate             string `json:"startDate"`
+	EndDate               string `json:"endDate"`
+	MinTournaments        int    `json:"minTournaments"`
+	TournamentNameLike    string `json:"tournamentNameLike,omitempty"`
+	SavedAt               string `json:"savedAt"`
+	GeneratedAt           string `json:"generatedAt"`
+	TotalPlayers          int    `json:"totalPlayers"`
+	IsDefault             bool   `json:"isDefault"`
+	AutoRefresh           bool   `json:"autoRefresh"`
 }
 
 type Service struct {
-	db *sql.DB
+	league string
+	db     *sql.DB
 }
 
-func NewService(db *sql.DB) *Service {
-	return &Service{db: db}
+func NewService(db *sql.DB, leagues ...string) *Service {
+	league := "comelee"
+	if len(leagues) > 0 {
+		league = leagues[0]
+	}
+	return &Service{db: db, league: league}
 }
 
 func (s *Service) Close() error {
@@ -98,13 +109,20 @@ CREATE INDEX IF NOT EXISTS saved_rankings_saved_at_idx
 	if err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "saved_rankings", "auto_refresh", "ALTER TABLE saved_rankings ADD COLUMN auto_refresh INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if err := ensureColumn(db, "saved_rankings", "is_default", "ALTER TABLE saved_rankings ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "saved_rankings", "league_slug", "ALTER TABLE saved_rankings ADD COLUMN league_slug TEXT NOT NULL DEFAULT 'comelee'"); err != nil {
+		return err
+	}
 	_, err = db.Exec(`
-CREATE UNIQUE INDEX IF NOT EXISTS saved_rankings_single_default_idx
-  ON saved_rankings(is_default)
+CREATE UNIQUE INDEX IF NOT EXISTS saved_rankings_league_default_idx
+  ON saved_rankings(league_slug)
   WHERE is_default = 1;
+DROP INDEX IF EXISTS saved_rankings_single_default_idx;
 `)
 	return err
 }
@@ -149,9 +167,11 @@ func hasColumn(db *sql.DB, table string, column string) (bool, error) {
 
 func (s *Service) List() ([]Summary, error) {
 	rows, err := s.db.Query(`
-SELECT id, name, system, start_date, end_date, min_tournaments, tournament_name_like, saved_at, generated_at, total_players, is_default
-FROM saved_rankings
-ORDER BY saved_at DESC, id DESC`)
+SELECT id, name, system, start_date, end_date, min_tournaments, tournament_name_like, saved_at, generated_at, total_players, is_default, auto_refresh,
+ COALESCE(json_extract(snapshot_json,'$.doublesMinTournaments'),0),
+ json_array_length(snapshot_json,'$.doubles.teams')
+FROM saved_rankings WHERE league_slug=?
+ORDER BY saved_at DESC, id DESC`, s.league)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +192,7 @@ ORDER BY saved_at DESC, id DESC`)
 			&item.SavedAt,
 			&item.GeneratedAt,
 			&item.TotalPlayers,
-			&isDefault,
+			&isDefault, &item.AutoRefresh, &item.DoublesMinTournaments, &item.DoublesTeams,
 		); err != nil {
 			return nil, err
 		}
@@ -189,9 +209,9 @@ func (s *Service) Get(id int) (Entry, error) {
 		isDefault    int
 	)
 	err := s.db.QueryRow(`
-SELECT id, name, system, start_date, end_date, min_tournaments, tournament_name_like, snapshot_json, is_default, saved_at, created_at
+SELECT id, name, system, start_date, end_date, min_tournaments, tournament_name_like, snapshot_json, is_default, auto_refresh, saved_at, created_at
 FROM saved_rankings
-WHERE id = ?`, id).Scan(
+WHERE id = ? AND league_slug=?`, id, s.league).Scan(
 		&entry.ID,
 		&entry.Name,
 		&entry.Query.System,
@@ -200,7 +220,7 @@ WHERE id = ?`, id).Scan(
 		&entry.Query.MinTournaments,
 		&entry.Query.TournamentNameLike,
 		&snapshotJSON,
-		&isDefault,
+		&isDefault, &entry.AutoRefresh,
 		&entry.SavedAt,
 		&entry.CreatedAt,
 	)
@@ -228,11 +248,11 @@ func (s *Service) Create(name string, query Query, snapshot Snapshot) (Entry, er
 		return Entry{}, err
 	}
 	result, err := s.db.Exec(`
-INSERT INTO saved_rankings (
+INSERT INTO saved_rankings (league_slug,
   name, system, start_date, end_date, min_tournaments, tournament_name_like,
   snapshot_json, total_players, generated_at, saved_at, created_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.league,
 		name,
 		query.System,
 		query.StartDate,
@@ -255,7 +275,28 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return s.Get(int(id64))
 }
 
+func (s *Service) SetAutoRefresh(id int, enabled bool) error {
+	result, err := s.db.Exec(`UPDATE saved_rankings SET auto_refresh=? WHERE id=? AND league_slug=? AND is_default=1`, enabled, id, s.league)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (s *Service) UpdateSnapshot(id int, snapshot Snapshot) (Entry, error) {
+	return s.storeSnapshot(id, snapshot, false)
+}
+
+// UpdateAutoRefreshSnapshot rechecks publication and opt-in at write time.
+func (s *Service) UpdateAutoRefreshSnapshot(id int, snapshot Snapshot) (Entry, error) {
+	return s.storeSnapshot(id, snapshot, true)
+}
+
+func (s *Service) storeSnapshot(id int, snapshot Snapshot, automatic bool) (Entry, error) {
 	snapshotJSON, err := json.Marshal(snapshot)
 	if err != nil {
 		return Entry{}, err
@@ -264,12 +305,12 @@ func (s *Service) UpdateSnapshot(id int, snapshot Snapshot) (Entry, error) {
 	result, err := s.db.Exec(`
 UPDATE saved_rankings
 SET snapshot_json = ?, total_players = ?, generated_at = ?, saved_at = ?
-WHERE id = ?`,
+WHERE id = ? AND league_slug=? AND (?=0 OR (is_default=1 AND auto_refresh=1))`,
 		string(snapshotJSON),
 		snapshot.TotalPlayers,
 		snapshot.GeneratedAt,
 		now,
-		id,
+		id, s.league, automatic,
 	)
 	if err != nil {
 		return Entry{}, err
@@ -285,7 +326,7 @@ WHERE id = ?`,
 }
 
 func (s *Service) Delete(id int) error {
-	result, err := s.db.Exec(`DELETE FROM saved_rankings WHERE id = ?`, id)
+	result, err := s.db.Exec(`DELETE FROM saved_rankings WHERE id = ? AND league_slug=?`, id, s.league)
 	if err != nil {
 		return err
 	}
@@ -306,13 +347,13 @@ func (s *Service) SetDefault(id int) (Entry, error) {
 	}
 	defer tx.Rollback()
 
-	result, err := tx.Exec(`UPDATE saved_rankings SET is_default = 0 WHERE is_default = 1`)
+	result, err := tx.Exec(`UPDATE saved_rankings SET is_default = 0, auto_refresh=0 WHERE is_default = 1 AND league_slug=? AND id<>?`, s.league, id)
 	if err != nil {
 		return Entry{}, err
 	}
 	_, _ = result.RowsAffected()
 
-	updateResult, err := tx.Exec(`UPDATE saved_rankings SET is_default = 1 WHERE id = ?`, id)
+	updateResult, err := tx.Exec(`UPDATE saved_rankings SET is_default = 1 WHERE id = ? AND league_slug=?`, id, s.league)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -330,7 +371,7 @@ func (s *Service) SetDefault(id int) (Entry, error) {
 }
 
 func (s *Service) ClearDefault(id int) (Entry, error) {
-	result, err := s.db.Exec(`UPDATE saved_rankings SET is_default = 0 WHERE id = ?`, id)
+	result, err := s.db.Exec(`UPDATE saved_rankings SET is_default = 0, auto_refresh=0 WHERE id = ? AND league_slug=?`, id, s.league)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -346,7 +387,7 @@ func (s *Service) ClearDefault(id int) (Entry, error) {
 
 func (s *Service) GetDefault() (Entry, error) {
 	var id int
-	err := s.db.QueryRow(`SELECT id FROM saved_rankings WHERE is_default = 1 LIMIT 1`).Scan(&id)
+	err := s.db.QueryRow(`SELECT id FROM saved_rankings WHERE is_default = 1 AND league_slug=? LIMIT 1`, s.league).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Entry{}, ErrNotFound
 	}

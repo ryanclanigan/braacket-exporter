@@ -216,26 +216,36 @@ func TestServiceDefaultSelection(t *testing.T) {
 		t.Fatalf("expected first as default, got %+v", defaultEntry)
 	}
 
+	if err := service.SetAutoRefresh(first.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	updated, err = service.SetDefault(second.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !updated.IsDefault {
+	if !updated.IsDefault || updated.AutoRefresh {
 		t.Fatalf("expected second to be default")
 	}
 	firstReloaded, err := service.Get(first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if firstReloaded.IsDefault {
+	if firstReloaded.IsDefault || firstReloaded.AutoRefresh {
 		t.Fatalf("expected first default to be cleared")
 	}
 
+	// A nightly calculation that started before the switch must not overwrite history.
+	if _, err := service.UpdateAutoRefreshSnapshot(first.ID, Snapshot{}); err != ErrNotFound {
+		t.Fatalf("stale automatic write: %v", err)
+	}
+	if err := service.SetAutoRefresh(second.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	cleared, err := service.ClearDefault(second.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cleared.IsDefault {
+	if cleared.IsDefault || cleared.AutoRefresh {
 		t.Fatalf("expected second default to be cleared")
 	}
 	if _, err := service.GetDefault(); err != ErrNotFound {
@@ -286,4 +296,35 @@ func openTestDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	return db
+}
+
+func TestIndependentLeagueDefaults(t *testing.T) {
+	db := openTestDB(t)
+	defer db.Close()
+	if err := ApplySchema(db); err != nil {
+		t.Fatal(err)
+	}
+	main, ammy := NewService(db), NewService(db, "comeleeammy")
+	for _, svc := range []*Service{main, ammy} {
+		entry, err := svc.Create("Season", Query{System: "elo"}, Snapshot{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = svc.SetDefault(entry.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, svc := range []*Service{main, ammy} {
+		entries, err := svc.List()
+		if err != nil || len(entries) != 1 || !entries[0].IsDefault {
+			t.Fatalf("%v %v", entries, err)
+		}
+	}
+	current, err := main.GetDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ammy.Delete(current.ID); err != ErrNotFound {
+		t.Fatal("cross-league delete", err)
+	}
 }
