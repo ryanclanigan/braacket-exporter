@@ -895,3 +895,14 @@ summary:hover,
     line-height: 1.5;
   }
 }
+
+.ranking-footer {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.ranking-footer a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
