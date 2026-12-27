@@ -6,21 +6,26 @@
     <title>Tourknee Rankings</title>
     <link rel="icon" type="image/svg+xml" href="assets/tourknee-mark.svg" />
     <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="ranking.css" />
   </head>
   <body class="public-ranking-page">
     <main class="public-ranking">
       <header class="public-ranking-header">
         <div class="brand-lockup">
-          <img class="brand-mark" src="assets/tourknee-mark.svg" alt="" />
-          <div>
-            <p class="eyebrow">Tourknee</p>
-            <h1>Rankings</h1>
-          </div>
+          <svg viewBox="0 0 144 60" width="132" aria-hidden="true">
+            <circle cx="86" cy="24" r="21" fill="#dc8e42"/>
+            <path fill="#6a9281" d="M0 53L27 21 39 33 53 20 85 47 112 15 144 53Z"/>
+            <path fill="#084e43" d="M0 54L19 42 30 43 47 25 55 23 68 6 93 38 99 35 114 44 123 41 144 54Z"/>
+            <path fill="#fff9e8" d="M27 49L51 26 56 25 68 8 82 29 68 17 72 27 61 22 50 40 51 31ZM3 52L27 23 35 31 27 28 23 36 21 34ZM92 39L112 17 124 32 111 24 112 32 108 27Z"/>
+            <path stroke="#f8f5ea" fill="none" d="M66 29L53 46M67 33L59 45M77 29L84 38M94 44L99 40 114 50M65 40L71 32 82 46"/>
+            <path stroke="#084e43" stroke-width="2" d="M0 58H144"/>
+          </svg>
+          <h1>Tourknee<span class="sr-only"> rankings</span></h1>
         </div>
-      <nav id="ranking-format" aria-label="Competition format" hidden>
-        <a href="ranking?league=comelee" data-format="singles">Singles</a>
-        <a href="ranking?league=comelee&amp;format=doubles" data-format="doubles">Doubles</a>
-      </nav>
+        <nav id="ranking-format" aria-label="Competition format" hidden>
+          <a href="ranking?league=comelee" data-format="singles">Singles</a>
+          <a href="ranking?league=comelee&amp;format=doubles" data-format="doubles">Doubles</a>
+        </nav>
         <label class="league-picker"><span>League</span>
           <select id="league-choice" aria-label="League">
             <option value="comelee">CO Melee</option>
@@ -28,14 +33,12 @@
           </select>
         </label>
       </header>
-      <p id="ranking-summary" class="muted">Loading rankings…</p>
+      <p role="status" id="ranking-summary" class="muted">Loading rankings…</p>
 
       <div id="ranking-loading" class="ranking-loading" role="status">
         <span class="ranking-loading-spinner" aria-hidden="true"></span>
         <strong id="ranking-loading-label">Loading rankings…</strong>
       </div>
-
-
 
       <div id="doubles-view" hidden>
         <details class="ranking-tools">
@@ -48,7 +51,7 @@
           <label>Start date <input type="date" name="startDate" required /></label>
           <label>End date <input type="date" name="endDate" required /></label>
           <label><span id="minimum-label">Min. events together</span> <input type="number" min="1" name="minTournaments" required /></label>
-          <label>Tournament name <input type="search" name="tournamentNameLike" /></label>
+          <label>Tournament name <input type="search" name="tournamentNameLike" placeholder="All tournaments" /></label>
           <div class="public-ranking-filter-actions">
             <button type="submit" class="button-primary">Apply filters</button>
             <a class="doubles-reset" href="ranking?league=comelee&amp;format=doubles">Reset</a>
@@ -77,38 +80,38 @@
       </div>
 
       <div id="singles-view" hidden>
-      <details class="ranking-tools"><summary>Filters</summary>
-      <form id="public-ranking-filters" class="public-ranking-filters" hidden>
-        <label>Start date <input type="date" name="startDate" required /></label>
-        <label>End date <input type="date" name="endDate" required /></label>
-        <label>Tournament name <input type="search" name="tournamentNameLike" /></label>
-        <div class="public-ranking-filter-actions">
-          <button type="submit" class="button-primary">Apply filters</button>
-          <button type="button" class="button-secondary" id="ranking-default">Use published ranking</button>
-        </div>
-      </form></details>
-      <details class="ranking-tools"><summary>Compare players</summary>
-      <section id="ranking-matchup-picker" class="matchup-picker" aria-label="Compare two players"></section></details>
       <div class="public-ranking-layout">
 
-      <section class="public-ranking-card" aria-live="polite">
-        <div id="ranking-error" class="callout warning" hidden></div>
-        <nav class="ranking-tabs" aria-label="Ranking views">
-          <button type="button" class="button-secondary" data-ranking-view="rankings" aria-pressed="true">Rankings</button>
-          <button type="button" class="button-secondary" data-ranking-view="attendance" aria-pressed="false">Attendance</button>
-        </nav>
-      <details data-points-only class="ranking-attendance-guide" aria-labelledby="attendance-guide-title">
-        <summary id="attendance-guide-title">How attendance points work</summary>
-        <p>Earn points for events in this ranking period:</p>
-        <dl>
-          <div><dt>Fewer than 8 entrants</dt><dd>0 points</dd></div>
-          <div><dt>8–31 entrants</dt><dd>1 point</dd></div>
-          <div><dt>32+ entrants</dt><dd>2 points</dd></div>
-        </dl>
-        <p><strong>Winner bonus:</strong> +1 point when you win an event with 32+ entrants.</p>
-        <p><strong>Series cap:</strong> 8 points per tournament series, including win bonuses. E.g. all Foco Weekly Wednesdays count toward the same cap.</p>
-        <p class="muted">Events where you were DQed do not count.</p>
-      </details>
+      <section class="public-ranking-card" aria-label="Singles standings">
+        <div id="ranking-error" role="alert" class="callout warning" hidden></div>
+        <div class="controls">
+          <nav class="ranking-tabs" aria-label="Ranking views">
+            <button type="button" class="button-secondary" data-ranking-view="rankings" aria-pressed="true">Rankings</button>
+            <button type="button" class="button-secondary" data-ranking-view="attendance" aria-pressed="false">Attendance</button>
+          </nav>
+          <button type="button" class="tool-btn" id="filter-toggle" aria-controls="filters" aria-expanded="false">
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h6m3 0h7M2 15h10m3 0h3M8 2v6m5 4v6"/></svg>
+            Filters
+          </button>
+          <button type="button" class="tool-btn" id="h2h-toggle" aria-controls="h2h" aria-expanded="false" aria-label="Head to head">
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14l-4-4m4 12H3l4 4"/></svg>
+            <span class="full-label">Head to head</span><span class="short-label">H2H</span>
+          </button>
+        </div>
+        <section class="tool-panel" id="filters" hidden aria-labelledby="filter-toggle">
+          <form id="public-ranking-filters" class="public-ranking-filters" hidden>
+            <label>Start date <input type="date" name="startDate" required /></label>
+            <label>End date <input type="date" name="endDate" required /></label>
+            <label>Tournament name <input type="search" name="tournamentNameLike" placeholder="All tournaments" /></label>
+            <div class="public-ranking-filter-actions">
+              <button type="submit" class="button-primary">Apply filters</button>
+              <button type="button" class="button-secondary" id="ranking-default" title="Return to published rankings">Reset</button>
+            </div>
+          </form>
+        </section>
+        <section class="tool-panel" id="h2h" hidden aria-labelledby="h2h-toggle">
+          <div id="ranking-matchup-picker" class="matchup-picker"></div>
+        </section>
         <div id="public-ranking-table" class="table-wrap">
           <table>
             <thead>
@@ -134,7 +137,8 @@
           </label>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>#</th><th>Player</th><th>Tournaments</th><th data-points-only>Attendance points</th><th>Series</th></tr></thead>
+              <thead><tr><th>#</th><th>Player</th><th aria-label="Tournaments"><span class="full-label">Tournaments</span><span class="short-label">Events</span></th>
+              <th data-points-only aria-label="Attendance points"><span class="full-label">Attendance points</span><span class="short-label">Points</span></th><th>Series</th></tr></thead>
               <tbody id="public-attendance-rows"></tbody>
             </table>
           </div>
@@ -144,24 +148,56 @@
           <span id="ranking-page"></span>
           <button id="ranking-next" type="button" class="button-secondary">Next</button>
         </nav>
+      <details data-points-only class="ranking-attendance-guide" aria-labelledby="attendance-guide-title">
+        <summary id="attendance-guide-title">How attendance points work</summary>
+        <p>Earn points for events in this ranking period:</p>
+        <dl>
+          <div><dt>Fewer than 8 entrants</dt><dd>0 points</dd></div>
+          <div><dt>8–31 entrants</dt><dd>1 point</dd></div>
+          <div><dt>32+ entrants</dt><dd>2 points</dd></div>
+        </dl>
+        <p><strong>Winner bonus:</strong> +1 point when you win an event with 32+ entrants.</p>
+        <p><strong>Series cap:</strong> 8 points per tournament series, including win bonuses. E.g. all Foco Weekly Wednesdays count toward the same cap.</p>
+        <p class="muted">Events where you were DQed do not count.</p>
+      </details>
       </section>
       </div>
       </div>
     </main>
 
     <script src="league.js"></script>
-    <script src="matchup-picker.js"></script>
+    <script src="matchup-picker.js?v=3"></script>
     <script src="doubles.js"></script>
     <script>
       const showPoints = !document.body.hasAttribute("data-hide-points");
       if (!showPoints) document.querySelectorAll("[data-points-only]").forEach(el => el.remove());
-      const matchupPicker = createMatchupPicker(document.querySelector("#ranking-matchup-picker"));
+      const matchupPicker = createMatchupPicker(document.querySelector("#ranking-matchup-picker"), { searchable: true });
       const summary = document.querySelector("#ranking-summary");
       const rows = document.querySelector("#ranking-rows");
       const errorBox = document.querySelector("#ranking-error");
       const loading = document.querySelector("#ranking-loading");
       const loadingLabel = document.querySelector("#ranking-loading-label");
       const filterForm = document.querySelector("#public-ranking-filters");
+      const toolButtons = [...document.querySelectorAll(".tool-btn")];
+      function openTool(id) {
+        for (const button of toolButtons) {
+          const panel = document.getElementById(button.getAttribute("aria-controls"));
+          panel.hidden = panel.id !== id;
+          button.setAttribute("aria-expanded", String(!panel.hidden));
+        }
+      }
+      for (const button of toolButtons) {
+        const id = button.getAttribute("aria-controls");
+        button.addEventListener("click", () => {
+          openTool(button.getAttribute("aria-expanded") === "true" ? null : id);
+        });
+        document.getElementById(id).addEventListener("keydown", event => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          openTool(null);
+          button.focus();
+        });
+      }
+      openTool(location.hash.slice(1));
       const viewButtons = [...document.querySelectorAll("[data-ranking-view]")];
       const rankingTable = document.querySelector("#public-ranking-table");
       const attendanceTable = document.querySelector("#public-attendance-table");
@@ -239,7 +275,7 @@
         }
         return `
           <div class="ranking-h2h-panel">
-            <div class="ranking-h2h-heading"><strong>Head To Head</strong><span class="muted">${opponents.length} opponent${opponents.length === 1 ? "" : "s"}</span></div>
+            <div class="ranking-h2h-heading"><strong>Head to head</strong><span class="muted">${opponents.length} opponent${opponents.length === 1 ? "" : "s"}</span></div>
             <div class="ranking-h2h-list">
               ${opponents.map((record) => `
                 <div class="ranking-matchup">
@@ -377,21 +413,23 @@
                   const playerKey = String(player.canonicalPlayerId || player.name || index);
                   const events = Number.isFinite(Number(player.tournaments)) ? player.tournaments : "—";
                   return `
-                  <tr class="public-ranking-row" data-player-key="${escapeHTML(playerKey)}" tabindex="0" aria-expanded="false">
+                  <tr class="public-ranking-row" data-player-key="${escapeHTML(playerKey)}">
                     <td>${escapeHTML(player.rank)}</td>
-                    <td><strong>${escapeHTML(player.name)}</strong></td>
+                    <td><button type="button" class="player-toggle" aria-expanded="false" aria-controls="detail-${index}">${escapeHTML(player.name)}</button></td>
                     <td>${formatScore(player.score)}</td>
                     <td>${record.wins}–${record.losses}</td>
                     <td>${escapeHTML(events)}</td>
                     ${showPoints ? `<td class="ranking-attendance" data-player-id="${escapeHTML(player.canonicalPlayerId || "")}">…</td>` : ""}
                   </tr>
-                  <tr class="ranking-detail-row" data-player-detail="${escapeHTML(playerKey)}" data-player-id="${escapeHTML(player.canonicalPlayerId || "")}" hidden>
+                  <tr class="ranking-detail-row" id="detail-${index}" data-player-detail="${escapeHTML(playerKey)}" data-player-id="${escapeHTML(player.canonicalPlayerId || "")}" hidden>
                     <td colspan="${showPoints ? 6 : 5}">
-                      <section class="ranking-events-panel" aria-label="Player events">
-                        <div class="ranking-h2h-heading"><strong>Events</strong><span class="muted">In this ranking period</span></div>
-                        <div class="ranking-events-content" aria-live="polite"></div>
-                      </section>
-                      ${renderH2H(player.records)}
+                      <div class="record-split">
+                        ${renderH2H(player.records)}
+                        <section class="ranking-events-panel" aria-label="Player events">
+                          <div class="ranking-h2h-heading"><strong>Events</strong><span class="muted">In this ranking period</span></div>
+                          <div class="ranking-events-content" aria-live="polite"></div>
+                        </section>
+                      </div>
                     </td>
                   </tr>`;
                 }
@@ -424,8 +462,14 @@
         filterForm.elements.endDate.min = startDate;
         pages.rankings = pages.attendance = 0;
         attendancePointsRequest = undefined;
-        const label = ranking.savedRankingName ? `${ranking.savedRankingName} · ` : "";
-        summary.textContent = `${label}${ranking.system || "Colley"} rankings · ${startDate} to ${endDate} · ${ranking.minTournaments || 3}+ events to rank`;
+        const half = startDate.slice(5) === "01-01" && endDate.slice(5) === "06-30" ? 1
+          : startDate.slice(5) === "07-01" && endDate.slice(5) === "12-31" ? 2 : 0;
+        const year = startDate.slice(0, 4);
+        const seasonal = half && year === endDate.slice(0, 4) && ranking.savedRankingName === `H${half} ${year}`;
+        const period = seasonal ? (half === 1 ? "January – June " : "July – December ") + year
+          : [ranking.savedRankingName, startDate + " – " + endDate].filter(Boolean).join(" · ");
+        const system = { colley: "Colley", elo: "Elo", trueskill: "TrueSkill" }[ranking.system] || ranking.system || "Colley";
+        summary.textContent = [period, system, ranking.minTournaments + "+ events", tournamentNameLike].filter(Boolean).join("   /   ");
         filterForm.hidden = false;
         void matchupPicker.update(ranking);
       }
@@ -528,9 +572,14 @@
       filterForm.elements.startDate.addEventListener("input", () => {
         filterForm.elements.endDate.min = filterForm.elements.startDate.value;
       });
+      function closeFilters() {
+        if (filterForm.parentElement.hidden) return;
+        openTool(null);
+        document.querySelector("#filter-toggle").focus();
+      }
       filterForm.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const submit = event.submitter;
+        const submit = event.submitter || filterForm.querySelector("button[type=submit]");
         submit.disabled = defaultRankingButton.disabled = true;
         periodLoading = "Applying ranking filters…";
         updateLoading();
@@ -538,7 +587,7 @@
           const filters = Object.fromEntries(new FormData(filterForm));
           const data = await liveRankingPage({ ...currentRanking, ...filters }, 0);
           showPeriod(data);
-          filterForm.closest("details").open = false;
+          closeFilters();
           await renderView();
         } catch (error) {
           errorBox.hidden = false;
@@ -551,7 +600,7 @@
       });
       defaultRankingButton.addEventListener("click", () => {
         showPeriod(publishedRanking);
-        filterForm.closest("details").open = false;
+        closeFilters();
         void renderView();
       });
 
@@ -598,20 +647,14 @@
         }
         const row = event.target.closest(".public-ranking-row");
         if (!row) return;
-        const detail = rows.querySelector(`[data-player-detail="${CSS.escape(row.dataset.playerKey)}"]`);
-        if (!detail) return;
-        const expanded = row.getAttribute("aria-expanded") === "true";
-        row.setAttribute("aria-expanded", String(!expanded));
+        const toggle = row.querySelector(".player-toggle");
+        const detail = document.getElementById(toggle.getAttribute("aria-controls"));
+        const expanded = toggle.getAttribute("aria-expanded") === "true";
+        toggle.setAttribute("aria-expanded", String(!expanded));
         detail.hidden = expanded;
         if (!expanded) loadPlayerEvents(detail);
       });
 
-      rows.addEventListener("keydown", (event) => {
-        if (event.target.matches(".public-ranking-row") && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          event.target.closest(".public-ranking-row")?.click();
-        }
-      });
     </script>
   </body>
 </html>

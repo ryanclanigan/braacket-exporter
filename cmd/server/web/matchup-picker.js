@@ -1,13 +1,13 @@
 // Shared by the public ranking and admin ranking views.
-window.createMatchupPicker = function (root) {
+window.createMatchupPicker = function (root, { searchable = false } = {}) {
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   root.innerHTML = `<h3>Head to head</h3><p class="muted matchup-scope">Load a ranking to compare two players.</p>
     <form class="matchup-picker-form">
       ${['player', 'opponent'].map((field, index) => `<div class="matchup-picker-field">
-        <label>Search for player ${index + 1}<input type="search" name="${field}Search" placeholder="Search all players…" autocomplete="off" disabled></label>
-        <label>Player ${index + 1}<select name="${field}" required disabled><option value="">Select a player</option></select></label>
+        <label>${searchable ? (index ? 'Opponent' : 'Player') : 'Search for player ' + (index + 1)}<input type="search" name="${field}Search" placeholder="${searchable ? 'Find a player' : 'Search all players…'}" autocomplete="off" disabled></label>
+        <label ${searchable ? 'hidden' : ''}>Player ${index + 1}<select name="${field}" ${searchable ? '' : 'required'} disabled><option value="">Select a player</option></select></label>
         <span class="muted matchup-search-status" aria-live="polite"></span>
-      </div>`).join('')}
+      </div>`).join(searchable ? '<span class="versus" aria-hidden="true">vs</span>' : '')}
       <button type="submit" disabled>Compare</button>
     </form><div class="matchup-picker-result" aria-live="polite"></div>`;
   const form = root.querySelector('form');
@@ -29,7 +29,8 @@ window.createMatchupPicker = function (root) {
   for (const field of ['player', 'opponent']) {
     const input = form.elements[`${field}Search`], select = form.elements[field];
     const status = input.closest('.matchup-picker-field').querySelector('.matchup-search-status');
-    const state = {input, select, status, timer:0, version:0};
+    const refresh = searchable ? playerCombobox(input, select, status) : () => {};
+    const state = {input, select, status, refresh, timer:0, version:0};
     searches.push(state);
     function resetOptions(options) {
       select.innerHTML = '<option value="">Select a player</option>' + options;
@@ -44,9 +45,11 @@ window.createMatchupPicker = function (root) {
       if (!query) {
         resetOptions(rankedOptions);
         status.textContent = rosterReady ? 'Ranked players shown. Search to find anyone else.' : 'Loading ranked players…';
+        refresh();
         return;
       }
       status.textContent = 'Searching all players…';
+      refresh();
       state.timer = setTimeout(async () => {
         try {
           const response = await leagueFetch(`api/ranking-players?${new URLSearchParams({search:query,limit:50})}`);
@@ -57,9 +60,11 @@ window.createMatchupPicker = function (root) {
           resetOptions(players.map((p) => `<option value="${Number(p.canonicalPlayerId)}">${escape(p.name)}${players.filter((other) => other.name === p.name).length > 1 ? ` · ${Number(p.tournaments)} events · ID ${Number(p.canonicalPlayerId)}` : ""}</option>`).join(''));
           // Keep the name separate from the disambiguating ID for the comparison heading.
           players.forEach((p, index) => {select.options[index + 1].dataset.name = p.name;});
-          status.textContent = players.length ? `${players.length} matches${players.length === 50 ? ' · Refine your search for more specific results' : ''}. Select a player below.` : 'No matching players. Try another name.';
+          status.textContent = players.length ? `${players.length} matches${players.length === 50 ? ' · Refine your search for more specific results' : ''}. Select a player.` : 'No matching players. Try another name.';
         } catch (_) {
           if (version === state.version && ranking === generation) status.textContent = 'Search failed. Edit your search to retry.';
+        } finally {
+          if (version === state.version && ranking === generation) refresh();
         }
       }, 250);
     });
@@ -160,8 +165,9 @@ window.createMatchupPicker = function (root) {
         state.select.innerHTML = '<option value="">Select a player</option>' + options;
         state.select.disabled = !unique.length;
         state.status.textContent = 'Ranked players shown. Search to find anyone else.';
+        state.refresh();
       }
-      if (!first.value && !second.value) result.textContent = 'Select ranked players or search the full player database.';
+      if (!first.value && !second.value) result.textContent = searchable ? '' : 'Select ranked players or search the full player database.';
     } catch (_) {
       if (current === generation) result.innerHTML = 'Could not load players. <button type="button" class="matchup-picker-retry">Retry</button>';
     }
@@ -171,3 +177,89 @@ window.createMatchupPicker = function (root) {
   });
   return {update};
 };
+
+// The public picker exposes the same roster and remote results through a
+// single input. Option values stay canonical IDs, even for identical tags.
+function playerCombobox(input, select, status) {
+  const list = document.createElement('div');
+  list.className = 'names';
+  list.id = select.name + '-suggestions';
+  list.hidden = true;
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', input.labels[0].textContent.trim());
+  input.closest('.matchup-picker-field').append(list);
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-controls', list.id);
+  input.setAttribute('aria-autocomplete', 'list');
+  let active = -1;
+
+  function close() {
+    active = -1;
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+
+  function choose(index) {
+    const option = select.options[index + 1];
+    if (!option) return;
+    select.value = option.value;
+    input.value = option.textContent;
+    close();
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function show() {
+    close();
+    if (document.activeElement !== input) return;
+    list.replaceChildren();
+    for (const option of Array.from(select.options).slice(1)) {
+      const item = document.createElement('div');
+      item.textContent = option.textContent;
+      item.id = list.id + '-' + option.index;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
+      item.addEventListener('mousedown', event => event.preventDefault());
+      item.addEventListener('click', () => choose(option.index - 1));
+      list.append(item);
+    }
+    if (!list.childElementCount && status.textContent) {
+      const message = document.createElement('small');
+      message.textContent = status.textContent;
+      list.append(message);
+    }
+    list.hidden = !list.childElementCount;
+    input.setAttribute('aria-expanded', String(!list.hidden));
+  }
+
+  close();
+  input.addEventListener('focus', () => { input.select(); show(); });
+  input.addEventListener('click', () => { if (list.hidden) show(); });
+  input.addEventListener('blur', close);
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && !list.hidden) {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key === 'Enter' && !list.hidden) {
+      event.preventDefault();
+      choose(Math.max(active, 0));
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    if (list.hidden) show();
+    const count = select.options.length - 1;
+    if (!count) return;
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    if (active >= 0) list.children[active].setAttribute('aria-selected', 'false');
+    active = active < 0 ? (step === 1 ? 0 : count - 1) : (active + step + count) % count;
+    const item = list.children[active];
+    item.setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', item.id);
+    item.scrollIntoView({ block: 'nearest' });
+  });
+  return show;
+}
