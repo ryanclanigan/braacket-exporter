@@ -182,8 +182,14 @@ VALUES (20, 1, 1, 2, 'l2', 'Soda cup');
 }
 
 func TestFixMultipleLeagueIDsNormalizesStoredNames(t *testing.T) {
-	for _, name := range []string{"Qu33 (Cornflower) ", "  Qu33   (Cornflower)  ", "Qu33\t(Cornflower)\u00a0"} {
-		t.Run(name, func(t *testing.T) {
+	// Distinct subtest names avoid a #01 suffix in SQLite file URIs on Go 1.24.
+	for _, tc := range []struct{ label, name string }{
+		{"trailing-space", "Qu33 (Cornflower) "},
+		{"repeated-spaces", "  Qu33   (Cornflower)  "},
+		{"tab-and-nbsp", "Qu33\t(Cornflower)\u00a0"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			name := tc.name
 			db := openTestDB(t)
 			defer db.Close()
 			seedMinimalImportGraph(t, db)
