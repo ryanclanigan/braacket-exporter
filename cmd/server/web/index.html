@@ -76,10 +76,6 @@
                   Snapshot Name
                   <input type="text" name="name" placeholder="Summer 2026 Elo" required />
                 </label>
-                <label id="snapshot-doubles">
-                  Min. doubles events together
-                  <input type="number" name="doublesMinTournaments" value="5" min="1" required />
-                </label>
                 <button type="submit" class="button-secondary">Save Snapshot</button>
               </form>
               <div id="saved-ranking-feedback" class="callout muted">Save the current ranking query as a frozen shared snapshot.</div>
@@ -434,9 +430,8 @@
       const rankingRows = document.querySelector("#ranking-rows");
       const rankingTableWrap = document.querySelector("#ranking-table-wrap");
       const savedRankingForm = document.querySelector("#saved-ranking-form");
-      if (activeLeague !== "comelee") document.querySelector("#snapshot-doubles").remove();
-      else document.querySelector("#saved-ranking-feedback").textContent =
-        "Save singles and all three doubles rankings for the dates and tournament filter below. Refresh Snapshot recalculates all four. Only the default snapshot can refresh automatically.";
+      if (activeLeague === "comelee") document.querySelector("#saved-ranking-feedback").textContent =
+        "Singles and doubles use the same minimum. Teams must play that many events together. Refresh Snapshot recalculates all four rankings. Only the default snapshot can refresh automatically.";
       const savedRankingFeedback = document.querySelector("#saved-ranking-feedback");
       const savedRankingList = document.querySelector("#saved-ranking-list");
       const playerResults = document.querySelector("#player-results");
@@ -1308,9 +1303,6 @@
       async function saveCurrentRankingSnapshot(name) {
         const payload = rankingPayloadFromForm();
         payload.name = name;
-        if (activeLeague === "comelee") {
-          payload.doublesMinTournaments = savedRankingForm.elements.doublesMinTournaments.valueAsNumber;
-        }
         const response = await leagueFetch(apiPath("saved-rankings"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2051,7 +2043,6 @@
       }
 
       function applyRankingFormValues(data) {
-        if (activeLeague === "comelee") savedRankingForm.elements.doublesMinTournaments.value = data.doublesMinTournaments || 5;
         rankingForm.elements.system.value = String(data.system || "colley");
         rankingForm.elements.startDate.value = String(data.startDate || "");
         rankingForm.elements.endDate.value = String(data.endDate || "");

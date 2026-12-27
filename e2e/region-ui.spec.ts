@@ -246,9 +246,28 @@ test("admin login protects the dashboard and logout revokes access", async ({ pa
   expect((await page.request.get(serverURL + "/api/sync/summary")).status()).toBe(401);
   await signIn(page);
   await expect(page.locator("#saved-ranking-list")).toBeAttached();
+  await expect(page.locator("[name=doublesMinTournaments]")).toHaveCount(0);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByLabel("Password")).toBeVisible();
   expect((await page.request.get(serverURL + "/api/sync/summary")).status()).toBe(401);
+});
+
+test("live doubles inherits the published singles minimum unless filtered", async ({ page }) => {
+  await page.route("**/api/saved-rankings?*", route => route.fulfill({ json: {
+    savedRankings: [{ id: 42, isDefault: true, minTournaments: 4 }],
+  }}));
+  await page.route("**/api/saved-rankings/42?*", route => route.fulfill({ json: {
+    snapshot: { minTournaments: 4 },
+  }}));
+  await page.route("**/api/doubles-rankings?*", route => route.fulfill({ json: {
+    teams: [], individuals: [], events: 0, sets: 0,
+  }}));
+  for (const [filters, expected] of [["", "4"], ["&startDate=2025-01-01", "4"], ["&minTournaments=2", "2"]]) {
+    const request = page.waitForRequest("**/api/doubles-rankings?*");
+    await page.goto(serverURL + "/ranking?format=doubles" + filters);
+    expect(new URL((await request).url()).searchParams.get("minTournaments")).toBe(expected);
+    await expect(page.locator("#doubles-filters [name=minTournaments]")).toHaveValue(expected);
+  }
 });
 
 test("doubles deduplicates before search and switches to players on mobile", async ({ page }) => {
@@ -276,6 +295,23 @@ test("doubles deduplicates before search and switches to players on mobile", asy
   await expect(rows).toContainText("4–2");
   await expect(page).toHaveURL(/unique=1/);
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("legacy doubles snapshots show live Colley for the saved period", async ({ page }) => {
+  await page.route("**/api/saved-rankings/42?*", route => route.fulfill({ json: {
+    snapshot: { startDate: "2026-01-01", endDate: "2026-06-30", minTournaments: 3, doubles: { teams: [] } }
+  }}));
+  await page.route("**/api/doubles-rankings?*", route => route.fulfill({ json: {
+    system: "colley", events: 3, sets: 15, minActiveTeams: 3,
+    teams: [{ ids: ["a","b"], players: ["A","B"], skill: .625, wins: 3, losses: 1, events: 3 }],
+    individuals: []
+  }}));
+  const request = page.waitForRequest("**/api/doubles-rankings?*");
+  await page.goto(serverURL + "/ranking?format=doubles&snapshot=42");
+  expect(new URL((await request).url()).searchParams.get("startDate")).toBe("2026-01-01");
+  await expect(page.locator("#doubles-source")).toContainText("Live Colley");
+  await expect(page.locator("#doubles-rows")).toContainText("0.6250");
+  await expect(page.locator("#doubles-explanation")).toContainText("3+ teams");
 });
 
 test("region admin UI assigns and unassigns a player region", async ({ page }) => {

@@ -13,7 +13,7 @@ async function loadDoublesRankings(summary, getJSON) {
   start.setUTCFullYear(start.getUTCFullYear() - 2);
   fields.startDate.value = query.get("startDate") || start.toISOString().slice(0, 10);
   fields.endDate.value = query.get("endDate") || today;
-  fields.minTournaments.value = query.get("minTournaments") || 5;
+  fields.minTournaments.value = query.get("minTournaments") || 3;
   fields.tournamentNameLike.value = query.get("tournamentNameLike") || "";
   function setMinimumDate() {
     fields.endDate.min = fields.startDate.value;
@@ -25,9 +25,9 @@ async function loadDoublesRankings(summary, getJSON) {
   const search = document.querySelector("#find-doubles");
   unique.checked = query.get("unique") === "1";
   const help = {
-    skill: "Team skill combines both partners’ doubles ratings across all teammates.",
-    partnership: "Partnership counts only sets these two players played together.",
-    individual: "Players are rated on doubles sets across all partners. Singles results have no effect."
+    skill: "Team skill averages both players’ doubles Colley ratings across all partners.",
+    partnership: "Colley rates each pair as one competitor using only their sets together.",
+    individual: "Modified Colley accounts for teammates and opponents across doubles sets. Singles results have no effect."
   };
   function selectModel(model) {
     const individual = model === "individual";
@@ -42,6 +42,9 @@ async function loadDoublesRankings(summary, getJSON) {
     explanation.textContent = help[model] + (!individual && unique.checked
       ? " Starting at #1, teams with either player already listed are skipped." : "");
     if (!board) return;
+    if (board.minActiveTeams) {
+      explanation.textContent += " Standard doubles only · " + board.minActiveTeams + "+ teams with a completed non-DQ set.";
+    }
     rows.replaceChildren();
     if (individual && !board.individuals) {
       table.hidden = true;
@@ -53,23 +56,30 @@ async function loadDoublesRankings(summary, getJSON) {
       message.append(live);
       return;
     }
-    let ordered = individual ? board.individuals : [...board.teams].sort((a, b) =>
-      b[model] - a[model] || JSON.stringify(a.ids).localeCompare(JSON.stringify(b.ids), "en"));
-    if (!individual && unique.checked) {
+    function ranked(key) {
+      const list = individual ? board.individuals : board.teams;
+      const sorted = [...list].sort((a, b) => {
+        const diff = b[key] - a[key];
+        if (Math.abs(diff) > 1e-12) return diff;
+        return individual ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+          : JSON.stringify(a.ids).localeCompare(JSON.stringify(b.ids), "en");
+      });
+      if (individual || !unique.checked) return sorted;
       const seen = new Set();
-      ordered = ordered.filter(team => {
+      return sorted.filter(team => {
         if (team.ids.some(id => seen.has(id))) return false;
         team.ids.forEach(id => seen.add(id));
         return true;
       });
     }
+    const ordered = ranked(individual ? "skill" : model);
     const term = search.value.toLowerCase().trim();
     for (const [index, entry] of ordered.entries()) {
       const name = individual ? entry.name : entry.players.join(" / ");
       if (!name.toLowerCase().includes(term)) continue;
       const row = rows.insertRow();
       const percentage = (100 * entry.wins / (entry.wins + entry.losses)).toFixed(1) + "%";
-      for (const value of [index + 1, name, entry[individual ? "skill" : model].toFixed(2),
+      for (const value of [index + 1, name, entry[individual ? "skill" : model].toFixed(4),
         entry.wins + "–" + entry.losses, entry.events, percentage]) {
         row.insertCell().textContent = value;
       }
@@ -103,30 +113,35 @@ async function loadDoublesRankings(summary, getJSON) {
   const source = document.querySelector("#doubles-source");
   const custom = ["startDate", "endDate", "minTournaments", "tournamentNameLike"].some(key => query.has(key));
   const snapshotId = query.get("snapshot");
-  if (!custom) {
-    let id = snapshotId;
-    if (!id) {
-      const { savedRankings } = await getJSON("api/saved-rankings");
-      id = savedRankings.find(item => item.isDefault)?.id;
+  let id = snapshotId;
+  if (!id && !query.get("minTournaments")) {
+    const { savedRankings } = await getJSON("api/saved-rankings");
+    const published = savedRankings.find(item => item.isDefault);
+    id = published?.id;
+    if (published) fields.minTournaments.value = published.minTournaments || 3;
+  }
+  if (!custom && id) {
+    if (!/^\d+$/.test(id)) throw new Error("Invalid snapshot ID.");
+    const { snapshot } = await getJSON("api/saved-rankings/" + id + "?limit=1&includeRecords=false");
+    if (snapshot.doubles) {
+      board = snapshot.doubles;
+      fields.startDate.value = snapshot.startDate;
+      fields.endDate.value = snapshot.endDate;
+      // Frozen snapshots can predate the shared minimum.
+      fields.minTournaments.value = snapshot.doublesMinTournaments || snapshot.minTournaments;
+      fields.tournamentNameLike.value = snapshot.tournamentNameLike || "";
+      setMinimumDate();
+      source.textContent = (snapshotId ? "Saved" : "Published") + " snapshot · " + snapshot.savedRankingName +
+        " · " + new Date(snapshot.savedAt).toLocaleDateString() + ". Apply filters to see live results.";
+    } else if (snapshotId) {
+      throw new Error("This snapshot contains singles only.");
+    } else {
+      source.textContent = "Live doubles · The published snapshot contains singles only.";
     }
-    if (id) {
-      if (!/^\d+$/.test(id)) throw new Error("Invalid snapshot ID.");
-      const { snapshot } = await getJSON("api/saved-rankings/" + id + "?limit=1&includeRecords=false");
-      if (snapshot.doubles) {
-        board = snapshot.doubles;
-        fields.startDate.value = snapshot.startDate;
-        fields.endDate.value = snapshot.endDate;
-        fields.minTournaments.value = snapshot.doublesMinTournaments;
-        fields.tournamentNameLike.value = snapshot.tournamentNameLike || "";
-        setMinimumDate();
-        source.textContent = (snapshotId ? "Saved" : "Published") + " snapshot · " + snapshot.savedRankingName +
-          " · " + new Date(snapshot.savedAt).toLocaleDateString() + ". Apply filters to see live results.";
-      } else if (snapshotId) {
-        throw new Error("This snapshot contains singles only.");
-      } else {
-        source.textContent = "Live doubles · The published snapshot contains singles only.";
-      }
-    }
+  }
+  if (board && board.system !== "colley") {
+    board = null;
+    source.textContent = "Live Colley ratings for this period. The saved snapshot predates doubles Colley.";
   }
   if (!board) {
     if (!source.textContent) source.textContent = "Live doubles";
