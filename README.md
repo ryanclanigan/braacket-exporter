@@ -8,6 +8,64 @@ Tourknee is a tournament results and rankings app built for the Colorado Super S
 | Admin dashboard at `/` | Explore Colley, Elo, and TrueSkill rankings, save ranking snapshots, and choose which snapshot the public page displays. Search players, manage region mappings, and repair split player identities. |
 | Imports and diagnostics | Discover a Braacket league, process its import queue, or import a single Braacket tournament or Parry event. Review run history, retry status, import attempts, and captured source pages in the dashboard. |
 
+## Public API
+
+Open [the interactive reference](http://127.0.0.1:8080/api/v1) on a running local server. The [OpenAPI specification](cmd/server/web/openapi.json) is served at `/api/v1/openapi.json`. When hosted under a prefix, include that prefix before `/api/v1`.
+
+The API supports public GET and HEAD requests without a key. Browser clients can use cross-origin fetch without credentials. Published rankings use the current default snapshot. Events, players and sets read imported results, so they can reflect changes made after a snapshot was captured.
+
+```sh
+base=http://127.0.0.1:8080/api/v1
+curl -fsS "$base/rankings?view=skill&limit=10"
+curl -fsS "$base/players?search=Dial"
+curl -fsS "$base/events?format=singles&league=comeleeammy&limit=5"
+```
+
+To fetch the latest doubles bracket and every page of its played sets with Python 3, run the following example against a local database with doubles imports.
+
+```python
+import json
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+base = "http://127.0.0.1:8080/api/v1"
+
+def get(resource, **params):
+    with urlopen(f"{base}/{resource}?{urlencode(params)}", timeout=15) as response:
+        return json.load(response)
+
+for event in get("events", format="doubles", limit=1)["data"]:
+    offset = 0
+    while offset is not None:
+        page = get("sets", eventId=event["id"], offset=offset)
+        for result in page["data"]:
+            winners = " / ".join(p["name"] for p in result["winner"])
+            print(event["name"], winners, result["winnerScore"], result["loserScore"])
+        offset = page["nextOffset"]
+```
+
+Treat event IDs as opaque and set IDs as unique only within an event. Use canonical player IDs to join results. A null ID indicates an unlinked competitor. Rankings include only qualified competitors. The event feed includes alternate formats and small brackets. Set results omit marked DQs, byes and invalid matchups.
+
+### Bulk downloads
+
+Download one league per request. Only the optional `league` parameter is supported.
+
+```sh
+curl -fsS "$base/export.zip?league=comelee" -o comelee.zip
+curl -fsS "$base/export.zip?league=comeleeammy" -o amateur.zip
+unzip -p comelee.zip manifest.json
+```
+
+Each ZIP comes from a single read transaction and can be reused for five minutes. Send the previous `ETag` in `If-None-Match` to skip unchanged downloads.
+
+| File | Contents |
+| --- | --- |
+| `players.jsonl` | One public player per line |
+| `events.jsonl` | All public events with a `format` of `singles` or `doubles` |
+| `sets.jsonl` | Played sets with `eventId` linking to the event’s `id`. Use the pair of `eventId` and `id` as the key. |
+| `rankings.json` | Published views keyed by name, each with `snapshot` and the full `data` array. Unavailable views are omitted. |
+| `manifest.json` | Schema version 1, league and counts for players, events, sets and ranking views |
+
 ## Run locally
 
 Use Go 1.23.0 or later and a C compiler with CGO enabled for the SQLite driver. The web assets are embedded in the Go binary.
