@@ -23,7 +23,7 @@ type matchupEvent struct {
 	Brackets  []playerEventBracketResponse `json:"brackets"`
 }
 
-func loadMatchupEvents(db *sql.DB, playerID, opponentID int, opponentName, start, end, filter string) ([]matchupEvent, error) {
+func loadMatchupEvents(db *sql.DB, league string, playerID, opponentID int, opponentName, start, end, filter string) ([]matchupEvent, error) {
 	pattern := buildTournamentNamePattern(filter)
 	rows, err := db.Query(`SELECT t.id,t.name,t.tournament_date,t.url,
  other.canonical_player_id, winner.canonical_player_id,
@@ -39,9 +39,9 @@ func loadMatchupEvents(db *sql.DB, playerID, opponentID int, opponentName, start
  WHERE self.canonical_player_id=? AND other.canonical_player_id<>?
  AND winner.canonical_player_id IN (self.canonical_player_id,other.canonical_player_id)
  AND COALESCE(m.player1_score,0)>=0 AND COALESCE(m.player2_score,0)>=0
- AND t.queue_state='imported' AND t.tournament_date>=? AND t.tournament_date<=?
+ AND t.league_slug=? AND t.queue_state='imported' AND t.tournament_date>=? AND t.tournament_date<=?
  AND (? IS NULL OR t.name LIKE ?)
- ORDER BY t.tournament_date DESC,t.id DESC,m.id DESC`, playerID, playerID, start, end, pattern, pattern)
+ ORDER BY t.tournament_date DESC,t.id DESC,m.id DESC`, playerID, playerID, league, start, end, pattern, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func (a *app) handleMatchupEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	events, err := loadMatchupEvents(db, playerID, opponentID, name, start, end, strings.TrimSpace(q.Get("tournamentNameLike")))
+	events, err := loadMatchupEvents(db, a.league(), playerID, opponentID, name, start, end, strings.TrimSpace(q.Get("tournamentNameLike")))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return

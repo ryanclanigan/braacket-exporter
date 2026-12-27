@@ -8,6 +8,7 @@ import (
 	"braacketreplacement/internal/savedrankings"
 	"braacketreplacement/internal/synccore"
 	"braacketreplacement/internal/trueskill"
+	"context"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -37,6 +38,9 @@ type app struct {
 	leagueSlug        string
 	cookieJarPath     string
 	cache             rankingCache
+	nightlyParry      bool
+	syncMu            sync.Mutex
+	sharedSync        *sync.Mutex
 	syncRunnerFactory func() (syncRunner, error)
 }
 
@@ -74,24 +78,26 @@ type regionResponse struct {
 }
 
 type rankingResponse struct {
-	System             string      `json:"system"`
-	Status             string      `json:"status"`
-	Message            string      `json:"message,omitempty"`
-	StartDate          string      `json:"startDate"`
-	EndDate            string      `json:"endDate"`
-	MinTournaments     int         `json:"minTournaments"`
-	TournamentNameLike string      `json:"tournamentNameLike,omitempty"`
-	Limit              int         `json:"limit,omitempty"`
-	Offset             int         `json:"offset,omitempty"`
-	ReturnedPlayers    int         `json:"returnedPlayers,omitempty"`
-	TotalPlayers       int         `json:"totalPlayers,omitempty"`
-	IncludeRecords     bool        `json:"includeRecords"`
-	GeneratedAt        string      `json:"generatedAt"`
-	Source             string      `json:"source,omitempty"`
-	SavedRankingID     int         `json:"savedRankingId,omitempty"`
-	SavedRankingName   string      `json:"savedRankingName,omitempty"`
-	SavedAt            string      `json:"savedAt,omitempty"`
-	Players            interface{} `json:"players"`
+	Doubles               json.RawMessage `json:"doubles,omitempty"`
+	DoublesMinTournaments int             `json:"doublesMinTournaments,omitempty"`
+	System                string          `json:"system"`
+	Status                string          `json:"status"`
+	Message               string          `json:"message,omitempty"`
+	StartDate             string          `json:"startDate"`
+	EndDate               string          `json:"endDate"`
+	MinTournaments        int             `json:"minTournaments"`
+	TournamentNameLike    string          `json:"tournamentNameLike,omitempty"`
+	Limit                 int             `json:"limit,omitempty"`
+	Offset                int             `json:"offset,omitempty"`
+	ReturnedPlayers       int             `json:"returnedPlayers,omitempty"`
+	TotalPlayers          int             `json:"totalPlayers,omitempty"`
+	IncludeRecords        bool            `json:"includeRecords"`
+	GeneratedAt           string          `json:"generatedAt"`
+	Source                string          `json:"source,omitempty"`
+	SavedRankingID        int             `json:"savedRankingId,omitempty"`
+	SavedRankingName      string          `json:"savedRankingName,omitempty"`
+	SavedAt               string          `json:"savedAt,omitempty"`
+	Players               interface{}     `json:"players"`
 }
 
 type playerEventBracketResponse struct {
@@ -121,14 +127,15 @@ type playerEventsResponse struct {
 }
 
 type rankingQuery struct {
-	System             string
-	StartDate          string
-	EndDate            string
-	MinTournaments     int
-	TournamentNameLike string
-	Limit              int
-	Offset             int
-	IncludeRecords     bool
+	DoublesMinTournaments int
+	System                string
+	StartDate             string
+	EndDate               string
+	MinTournaments        int
+	TournamentNameLike    string
+	Limit                 int
+	Offset                int
+	IncludeRecords        bool
 }
 
 type syncRunResponse struct {
@@ -243,20 +250,99 @@ func main() {
 		log.Fatal(err)
 	}
 
-	server := &app{
-		dbPath:        envOrDefault("BRAACKET_DB_PATH", filepath.Join(wd, "data", "braacket.sqlite")),
-		addr:          envOrDefault("BRAACKET_SERVER_ADDR", ":8080"),
-		leagueSlug:    envOrDefault("BRAACKET_LEAGUE_SLUG", ""),
-		cookieJarPath: envOrDefault("BRAACKET_COOKIE_JAR_PATH", filepath.Join(wd, "data", "braacket-cookies.json")),
-		cache: rankingCache{
-			items: map[string]cachedRankingResult{},
-		},
+	dbPath := envOrDefault("BRAACKET_DB_PATH", filepath.Join(wd, "data", "braacket.sqlite"))
+	auth, err := loadAdminAuth(envOrDefault("TOURKNEE_ADMIN_PASSWORD_FILE", filepath.Join(filepath.Dir(dbPath), "admin.htpasswd")))
+	if err != nil {
+		log.Fatal(err)
 	}
+	if !auth.configured {
+		log.Print("Admin access disabled: no admin credentials configured")
+	}
+	primary := envOrDefault("BRAACKET_LEAGUE_SLUG", "comelee")
+	var lock sync.Mutex
+	handlers := map[string]http.Handler{}
+	var nightly []*app
+	for _, slug := range []string{primary, "comeleeammy"} {
+		if handlers[slug] != nil {
+			continue
+		}
+		server := &app{
+			dbPath:     dbPath,
+			addr:       envOrDefault("BRAACKET_SERVER_ADDR", ":8080"),
+			leagueSlug: slug, sharedSync: &lock,
+			nightlyParry:  os.Getenv("TOURKNEE_NIGHTLY_PARRY") == "1",
+			cookieJarPath: envOrDefault("BRAACKET_COOKIE_JAR_PATH", filepath.Join(wd, "data", "braacket-cookies.json")),
+			cache: rankingCache{
+				items: map[string]cachedRankingResult{},
+			},
+		}
 
+		// Complete migrations before concurrent requests or nightly jobs can start.
+		if len(handlers) == 0 {
+			repo, err := openSyncRepo(server.dbPath, slug)
+			if err != nil {
+				log.Fatal(err)
+			}
+			repo.Close()
+			saved, err := openSavedRankingService(server.dbPath, slug)
+			if err != nil {
+				log.Fatal(err)
+			}
+			saved.Close()
+		}
+		handlers[slug] = server.routes()
+		if server.nightlyParry {
+			nightly = append(nightly, server)
+		}
+	}
+	if len(nightly) > 0 {
+		mountainTime, err := time.LoadLocation("America/Denver")
+		if err != nil {
+			log.Fatal(err)
+		}
+		go runNightlyParry(mountainTime, nightly)
+	}
+	addr := envOrDefault("BRAACKET_SERVER_ADDR", ":8080")
+	log.Printf("tourknee server listening on %s", addr)
+	log.Fatal(http.ListenAndServe(addr, requestLogMiddleware(auth.protect(leagueRouter(primary, handlers)))))
+}
+
+func leagueRouter(primary string, handlers map[string]http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slug := r.URL.Query().Get("league")
+		if slug == "" {
+			slug = primary
+		}
+		handler := handlers[slug]
+		if handler == nil {
+			http.Error(w, "Unknown league", http.StatusNotFound)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
+}
+
+func (a *app) league() string {
+	if a.leagueSlug == "" {
+		return "comelee"
+	}
+	return a.leagueSlug
+}
+
+func (a *app) syncLock() *sync.Mutex {
+	if a.sharedSync != nil {
+		return a.sharedSync
+	}
+	return &a.syncMu
+}
+
+func (server *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", server.handleHealth)
+	mux.HandleFunc("/api/league-settings", server.handleLeagueSettings)
 	mux.HandleFunc("/api/overview", server.handleOverview)
 	mux.HandleFunc("/api/players", server.handlePlayers)
+	mux.HandleFunc("/api/ranking-players", server.handleRankingPlayers)
 	mux.HandleFunc("/api/regions", server.handleRegions)
 	mux.HandleFunc("/api/regions/assign", server.handleAssignRegion)
 	mux.HandleFunc("/api/regions/unassign", server.handleUnassignRegion)
@@ -265,6 +351,7 @@ func main() {
 	mux.HandleFunc("/api/matchup-events", server.handleMatchupEvents)
 	mux.HandleFunc("/api/attendance", server.handleAttendance)
 	mux.HandleFunc("/api/rankings", server.handleRankings)
+	mux.HandleFunc("/api/doubles-rankings", server.handleDoubles)
 	mux.HandleFunc("/api/saved-rankings", server.handleSavedRankings)
 	mux.HandleFunc("/api/saved-rankings/", server.handleSavedRankingByID)
 	mux.HandleFunc("/api/sync/summary", server.handleSyncSummary)
@@ -273,6 +360,8 @@ func main() {
 	mux.HandleFunc("/api/sync/tournament", server.handleSyncTournamentDetail)
 	mux.HandleFunc("/api/sync/source-page", server.handleSyncSourcePageDetail)
 	mux.HandleFunc("/api/sync/discover", server.handleSyncDiscover)
+	mux.HandleFunc("/api/sync/parry-series", server.handleSyncParrySeries)
+	mux.HandleFunc("/api/sync/parry-prefixes", server.handleParryPrefixes)
 	mux.HandleFunc("/api/sync/run", server.handleSyncRun)
 	mux.HandleFunc("/api/sync/discover-run", server.handleSyncDiscoverRun)
 	mux.HandleFunc("/api/sync/requeue", server.handleSyncRequeue)
@@ -283,17 +372,12 @@ func main() {
 	mux.HandleFunc("/api/reconcile/fix-multiple-league-ids", server.handleReconcileFixMultipleLeagueIDs)
 	mux.Handle("/", server.staticHandler())
 
-	log.Printf("tourknee server listening on %s", server.addr)
-	log.Printf("using db at %s", server.dbPath)
-	if err := http.ListenAndServe(server.addr, requestLogMiddleware(mux)); err != nil {
-		log.Fatal(err)
-	}
+	return mux
 }
 
 func (a *app) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
 		"status": "ok",
-		"dbPath": a.dbPath,
 		"time":   time.Now().UTC().Format(time.RFC3339),
 	})
 }
@@ -309,14 +393,14 @@ func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 	var response overviewResponse
 	err = db.QueryRow(`
 SELECT
-  COALESCE(MAX(league_slug), '') AS league_slug,
+  ?1 AS league_slug,
   COALESCE(SUM(CASE WHEN queue_state = 'imported' THEN 1 ELSE 0 END), 0) AS imported_tournaments,
-  (SELECT COUNT(*) FROM players) AS players,
-  (SELECT COUNT(*) FROM matches) AS matches,
+  (SELECT COUNT(DISTINCT canonical_player_id) FROM tournament_players WHERE tournament_id IN (SELECT id FROM tournaments WHERE league_slug=?1)) AS players,
+  (SELECT COUNT(*) FROM matches m JOIN tournament_players tp ON tp.id=m.player1_tournament_player_id JOIN tournaments t ON t.id=tp.tournament_id WHERE t.league_slug=?1) AS matches,
   COALESCE(
     (SELECT name
      FROM tournaments
-     WHERE queue_state = 'imported'
+     WHERE league_slug=?1 AND queue_state = 'imported'
      ORDER BY tournament_date DESC, id DESC
      LIMIT 1),
     ''
@@ -324,12 +408,12 @@ SELECT
   COALESCE(
     (SELECT tournament_date
      FROM tournaments
-     WHERE queue_state = 'imported'
+     WHERE league_slug=?1 AND queue_state = 'imported'
      ORDER BY tournament_date DESC, id DESC
      LIMIT 1),
     ''
   ) AS latest_date
-FROM tournaments`).Scan(
+FROM tournaments WHERE league_slug=?1`, a.league()).Scan(
 		&response.LeagueSlug,
 		&response.ImportedTournaments,
 		&response.Players,
@@ -342,6 +426,50 @@ FROM tournaments`).Scan(
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// Public comparisons only need names, IDs and event counts for disambiguation.
+func (a *app) handleRankingPlayers(w http.ResponseWriter, r *http.Request) {
+	search := strings.TrimSpace(r.URL.Query().Get("search"))
+	if search == "" {
+		writeJSON(w, 200, map[string]any{"results": []any{}})
+		return
+	}
+	db, err := openAppDB(a.dbPath)
+	if err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT p.id,p.name,count(distinct t.id)
+ FROM players p JOIN tournament_players tp ON tp.canonical_player_id=p.id
+ JOIN tournaments t ON t.id=tp.tournament_id AND t.league_slug=?
+ WHERE instr(lower(p.name),lower(?))>0 GROUP BY p.id,p.name
+ ORDER BY p.name=? COLLATE NOCASE DESC, instr(lower(p.name),lower(?))=1 DESC,3 DESC,p.name,p.id LIMIT 50`, a.league(), search, search, search)
+	if err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	defer rows.Close()
+	type option struct {
+		ID     int    `json:"canonicalPlayerId"`
+		Name   string `json:"name"`
+		Events int    `json:"tournaments"`
+	}
+	out := []option{}
+	for rows.Next() {
+		var p option
+		if err := rows.Scan(&p.ID, &p.Name, &p.Events); err != nil {
+			writeError(w, 500, err)
+			return
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"results": out})
 }
 
 func (a *app) handlePlayers(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +504,8 @@ func (a *app) handlePlayers(w http.ResponseWriter, r *http.Request) {
   COUNT(DISTINCT tp.tournament_id) AS tournaments,
   COUNT(m.id) AS matches
 FROM players p
-LEFT JOIN tournament_players tp ON tp.canonical_player_id = p.id
+JOIN tournament_players tp ON tp.canonical_player_id = p.id
+JOIN tournaments t ON t.id=tp.tournament_id AND t.league_slug=?
 LEFT JOIN player_region_assignments pra ON pra.canonical_player_id = p.id
 LEFT JOIN regions r ON r.id = pra.region_id
 LEFT JOIN matches m
@@ -386,7 +515,7 @@ WHERE p.name LIKE ?
 GROUP BY p.id, p.name, p.braacket_league_player_id, r.slug, r.name
 ORDER BY CASE WHEN p.name = ? COLLATE NOCASE THEN 0 WHEN p.name LIKE ? THEN 1 ELSE 2 END,
  tournaments DESC, matches DESC, p.name ASC
-LIMIT ?`, searchPattern, search, search+"%", limit)
+LIMIT ?`, a.league(), searchPattern, search, search+"%", limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -643,7 +772,7 @@ func (a *app) handlePlayerEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 
-	response, err := loadPlayerEvents(db, playerID, startDate, endDate, strings.TrimSpace(r.URL.Query().Get("tournamentNameLike")))
+	response, err := loadPlayerEvents(db, a.league(), playerID, startDate, endDate, strings.TrimSpace(r.URL.Query().Get("tournamentNameLike")))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, fmt.Errorf("player not found"))
@@ -658,7 +787,7 @@ func (a *app) handlePlayerEvents(w http.ResponseWriter, r *http.Request) {
 func (a *app) handleSavedRankings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		service, err := openSavedRankingService(a.dbPath)
+		service, err := openSavedRankingService(a.dbPath, a.league())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
@@ -669,7 +798,17 @@ func (a *app) handleSavedRankings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"savedRankings": items})
+		if guestRead(r) {
+			published := []map[string]any{}
+			for _, item := range items {
+				if item.IsDefault {
+					published = append(published, map[string]any{"id": item.ID, "name": item.Name, "isDefault": true})
+				}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"savedRankings": published})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"savedRankings": items, "nightlyParryEnabled": a.nightlyParry})
 	case http.MethodPost:
 		var request struct {
 			Name string `json:"name"`
@@ -683,6 +822,10 @@ func (a *app) handleSavedRankings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, savedrankings.ErrInvalidName)
 			return
 		}
+		if request.DoublesMinTournaments < 0 {
+			writeError(w, http.StatusBadRequest, errors.New("doublesMinTournaments must be positive"))
+			return
+		}
 		query, err := normalizeRankingQuery(request.rankingQuery, true)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -693,7 +836,7 @@ func (a *app) handleSavedRankings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		service, err := openSavedRankingService(a.dbPath)
+		service, err := openSavedRankingService(a.dbPath, a.league())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
@@ -724,7 +867,7 @@ func (a *app) handleSavedRankings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleSavedRankingByID(w http.ResponseWriter, r *http.Request) {
-	service, err := openSavedRankingService(a.dbPath)
+	service, err := openSavedRankingService(a.dbPath, a.league())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -738,6 +881,25 @@ func (a *app) handleSavedRankingByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.HasSuffix(path, "/auto-refresh") {
+		if r.Method != http.MethodPost {
+			writeError(w, 405, errors.New("method not allowed"))
+			return
+		}
+		var request struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&request); err != nil || request.Enabled == nil {
+			writeError(w, 400, errors.New("enabled must be a boolean"))
+			return
+		}
+		if err := service.SetAutoRefresh(atoiSafe(strings.TrimSuffix(path, "/auto-refresh")), *request.Enabled); err != nil {
+			a.writeSavedRankingError(w, err)
+			return
+		}
+		writeJSON(w, 200, request)
+		return
+	}
 	if strings.HasSuffix(path, "/refresh") {
 		if r.Method != http.MethodPost {
 			writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
@@ -753,17 +915,13 @@ func (a *app) handleSavedRankingByID(w http.ResponseWriter, r *http.Request) {
 			a.writeSavedRankingError(w, err)
 			return
 		}
-		snapshot, err := a.computeSavedRankingSnapshot(rankingQuery{
-			System:             entry.Query.System,
-			StartDate:          entry.Query.StartDate,
-			EndDate:            entry.Query.EndDate,
-			MinTournaments:     entry.Query.MinTournaments,
-			TournamentNameLike: entry.Query.TournamentNameLike,
-			IncludeRecords:     true,
-			Limit:              50,
-		})
+		snapshot, err := a.computeSavedRankingSnapshot(snapshotQuery(entry))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if len(entry.Snapshot.Doubles) > 0 && len(snapshot.Doubles) == 0 {
+			writeError(w, http.StatusServiceUnavailable, errors.New("Doubles data is unavailable. The saved snapshot has not changed."))
 			return
 		}
 		updated, err := service.UpdateSnapshot(id, snapshot)
@@ -822,9 +980,28 @@ func (a *app) handleSavedRankingByID(w http.ResponseWriter, r *http.Request) {
 			a.writeSavedRankingError(w, err)
 			return
 		}
+		if guestRead(r) && !entry.IsDefault {
+			a.writeSavedRankingError(w, savedrankings.ErrNotFound)
+			return
+		}
+		snapshot := a.savedSnapshotResponse(entry)
+		params := r.URL.Query()
+		if params.Has("limit") || params.Has("offset") {
+			snapshot.Limit = defaultLimit(params.Get("limit"))
+			snapshot.Offset = defaultOffset(params.Get("offset"))
+			snapshot.IncludeRecords = !params.Has("includeRecords") || parseBoolFlag(params.Get("includeRecords"))
+			total := len(entry.Snapshot.Players)
+			snapshot.Players = paginatePlayers(entry.Snapshot.Players, snapshot.Offset, snapshot.Limit, snapshot.IncludeRecords)
+			snapshot.ReturnedPlayers = min(snapshot.Limit, max(0, total-snapshot.Offset))
+			snapshot.TotalPlayers = total
+		}
+		if guestRead(r) {
+			writeJSON(w, 200, map[string]any{"snapshot": snapshot})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"savedRanking": savedRankingResponse(entry),
-			"snapshot":     a.savedSnapshotResponse(entry),
+			"snapshot":     snapshot,
 		})
 	case http.MethodDelete:
 		err := service.Delete(id)
@@ -839,7 +1016,7 @@ func (a *app) handleSavedRankingByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleSyncSummary(w http.ResponseWriter, r *http.Request) {
-	repo, err := openSyncRepo(a.dbPath)
+	repo, err := openSyncRepo(a.dbPath, a.league())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -857,6 +1034,12 @@ func (a *app) handleSyncSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	prefixes, err := repo.ListParrySeriesPrefixes(a.league())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+
 	responseCounts := make([]syncQueueStateCountResponse, 0, len(counts))
 	total := 0
 	for _, item := range counts {
@@ -868,8 +1051,10 @@ func (a *app) handleSyncSummary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := map[string]any{
-		"queueStates": responseCounts,
-		"total":       total,
+		"parrySeriesPrefixes": prefixes,
+		"nightlyParryEnabled": a.nightlyParry,
+		"queueStates":         responseCounts,
+		"total":               total,
 	}
 	if len(runs) > 0 {
 		response["latestRun"] = syncRunResponseFromRecord(runs[0])
@@ -878,7 +1063,7 @@ func (a *app) handleSyncSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleSyncRuns(w http.ResponseWriter, r *http.Request) {
-	repo, err := openSyncRepo(a.dbPath)
+	repo, err := openSyncRepo(a.dbPath, a.league())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -902,7 +1087,7 @@ func (a *app) handleSyncRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleSyncTournaments(w http.ResponseWriter, r *http.Request) {
-	repo, err := openSyncRepo(a.dbPath)
+	repo, err := openSyncRepo(a.dbPath, a.league())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -949,7 +1134,7 @@ func (a *app) handleSyncTournaments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleSyncTournamentDetail(w http.ResponseWriter, r *http.Request) {
-	repo, err := openSyncRepo(a.dbPath)
+	repo, err := openSyncRepo(a.dbPath, a.league())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1045,7 +1230,7 @@ func (a *app) handleSyncTournamentDetail(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *app) handleSyncSourcePageDetail(w http.ResponseWriter, r *http.Request) {
-	repo, err := openSyncRepo(a.dbPath)
+	repo, err := openSyncRepo(a.dbPath, a.league())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1098,6 +1283,8 @@ func (a *app) handleSyncDiscover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
 		return
 	}
+	a.syncLock().Lock()
+	defer a.syncLock().Unlock()
 	runner, err := a.newSyncRunner()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -1116,11 +1303,93 @@ func (a *app) handleSyncDiscover(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (a *app) handleParryPrefixes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
+		return
+	}
+	var value string
+	if r.Method == http.MethodPost {
+		var request struct {
+			Value string `json:"value"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("enter a Parry event URL or an existing prefix"))
+			return
+		}
+		value = strings.TrimSpace(request.Value)
+	} else {
+		value = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("prefix")))
+	}
+	if value == "" {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("enter a Parry event URL or an existing prefix"))
+		return
+	}
+
+	a.syncLock().Lock()
+	defer a.syncLock().Unlock()
+	runner, err := a.newManagedSyncRunner()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer runner.repo.Close()
+
+	var prefix string
+	if r.Method == http.MethodPost && strings.Contains(value, "/") {
+		prefix, err = runner.service.TrackParryEvent(value)
+	} else {
+		prefix = strings.ToLower(value)
+		err = runner.repo.SetParrySeriesEnabled(prefix, r.Method == http.MethodPost)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	prefixes, err := runner.repo.ListParrySeriesPrefixes(a.league())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"prefix": prefix, "parrySeriesPrefixes": prefixes})
+}
+
+func (a *app) handleSyncParrySeries(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
+		return
+	}
+	a.syncLock().Lock()
+	defer a.syncLock().Unlock()
+
+	runner, err := a.newManagedSyncRunner()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer runner.repo.Close()
+
+	imported, err := runner.service.SyncParrySeries()
+	a.invalidateImportedRankings(imported)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Errorf("Imported %d Parry event(s). Sync reported errors: %w", imported, err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":        "ok",
+		"action":        "parry-series",
+		"importedCount": imported,
+		"summary":       fmt.Sprintf("Imported %d Parry event(s).", imported),
+	})
+}
+
 func (a *app) handleSyncRun(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
 		return
 	}
+	a.syncLock().Lock()
+	defer a.syncLock().Unlock()
 	runner, err := a.newSyncRunner()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -1142,6 +1411,8 @@ func (a *app) handleSyncDiscoverRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
 		return
 	}
+	a.syncLock().Lock()
+	defer a.syncLock().Unlock()
 	runner, err := a.newSyncRunner()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -1296,11 +1567,11 @@ func (a *app) computeRankingPlayers(system string, startDate string, endDate str
 	)
 	switch system {
 	case "colley":
-		players, err = colley.ComputeExport(a.dbPath, startDate, endDate, minTournaments, tournamentNameLike)
+		players, err = colley.ComputeExport(a.dbPath, a.league(), startDate, endDate, minTournaments, tournamentNameLike)
 	case "elo":
-		players, err = elo.ComputeExport(a.dbPath, startDate, endDate, minTournaments, tournamentNameLike)
+		players, err = elo.ComputeExport(a.dbPath, a.league(), startDate, endDate, minTournaments, tournamentNameLike)
 	case "trueskill":
-		players, err = trueskill.ComputeExport(a.dbPath, startDate, endDate, minTournaments, tournamentNameLike)
+		players, err = trueskill.ComputeExport(a.dbPath, a.league(), startDate, endDate, minTournaments, tournamentNameLike)
 	default:
 		return nil, time.Time{}, fmt.Errorf("unsupported ranking system: %s", system)
 	}
@@ -1311,7 +1582,44 @@ func (a *app) computeRankingPlayers(system string, startDate string, endDate str
 	return players, generatedAt, nil
 }
 
+func snapshotQuery(entry savedrankings.Entry) rankingQuery {
+	return rankingQuery{
+		DoublesMinTournaments: entry.Snapshot.DoublesMinTournaments,
+		System:                entry.Query.System,
+		StartDate:             entry.Query.StartDate,
+		EndDate:               entry.Query.EndDate,
+		MinTournaments:        entry.Query.MinTournaments,
+		TournamentNameLike:    entry.Query.TournamentNameLike,
+		IncludeRecords:        true,
+		Limit:                 50,
+	}
+}
+
 func (a *app) computeSavedRankingSnapshot(query rankingQuery) (savedrankings.Snapshot, error) {
+	a.syncLock().Lock()
+	defer a.syncLock().Unlock()
+	return a.computeSavedRankingSnapshotLocked(query)
+}
+
+func (a *app) computeSavedRankingSnapshotLocked(query rankingQuery) (savedrankings.Snapshot, error) {
+	minimum := query.DoublesMinTournaments
+	if minimum == 0 {
+		minimum = 5
+	}
+	if a.league() != "comelee" {
+		minimum = 0
+	}
+	board, err := a.doublesForPeriod(context.Background(), query.StartDate, query.EndDate, query.TournamentNameLike, minimum)
+	if err != nil {
+		return savedrankings.Snapshot{}, err
+	}
+	var frozen json.RawMessage
+	if board != nil {
+		frozen, err = json.Marshal(board)
+		if err != nil {
+			return savedrankings.Snapshot{}, err
+		}
+	}
 	fullPlayers, generatedAt, err := a.computeRankingPlayers(query.System, query.StartDate, query.EndDate, query.MinTournaments, query.TournamentNameLike)
 	if err != nil {
 		return savedrankings.Snapshot{}, err
@@ -1331,6 +1639,7 @@ func (a *app) computeSavedRankingSnapshot(query rankingQuery) (savedrankings.Sna
 	a.cache.mu.Unlock()
 	fullPage := paginatePlayers(fullPlayers, 0, len(fullPlayers), true)
 	return savedrankings.Snapshot{
+		Doubles: frozen, DoublesMinTournaments: minimum,
 		System:             query.System,
 		Status:             "ready",
 		StartDate:          query.StartDate,
@@ -1345,7 +1654,7 @@ func (a *app) computeSavedRankingSnapshot(query rankingQuery) (savedrankings.Sna
 	}, nil
 }
 
-func loadPlayerEvents(db *sql.DB, playerID int, startDate string, endDate string, tournamentNameLike string) (playerEventsResponse, error) {
+func loadPlayerEvents(db *sql.DB, league string, playerID int, startDate string, endDate string, tournamentNameLike string) (playerEventsResponse, error) {
 	var playerName string
 	if err := db.QueryRow(`SELECT name FROM players WHERE id = ?`, playerID).Scan(&playerName); err != nil {
 		return playerEventsResponse{}, err
@@ -1364,13 +1673,13 @@ SELECT DISTINCT
   NOT (`+notDisqualified+`)
 FROM tournament_players tp
 JOIN tournaments t ON t.id = tp.tournament_id
-WHERE tp.canonical_player_id = ?
+WHERE tp.canonical_player_id = ? AND t.league_slug = ?
   AND t.queue_state = 'imported'
   AND t.tournament_date IS NOT NULL
   AND t.tournament_date >= ?
   AND t.tournament_date <= ?
   AND (? IS NULL OR t.name LIKE ?)
-ORDER BY t.tournament_date DESC, t.id DESC`, playerID, startDate, endDate, namePattern, namePattern)
+ORDER BY t.tournament_date DESC, t.id DESC`, playerID, league, startDate, endDate, namePattern, namePattern)
 	if err != nil {
 		return playerEventsResponse{}, err
 	}
@@ -1504,6 +1813,7 @@ func trimTournamentEventSuffix(value string) string {
 
 func (a *app) savedSnapshotResponse(entry savedrankings.Entry) rankingResponse {
 	return rankingResponse{
+		Doubles: entry.Snapshot.Doubles, DoublesMinTournaments: entry.Snapshot.DoublesMinTournaments,
 		System:             entry.Snapshot.System,
 		Status:             entry.Snapshot.Status,
 		StartDate:          entry.Query.StartDate,
@@ -1526,17 +1836,19 @@ func (a *app) savedSnapshotResponse(entry savedrankings.Entry) rankingResponse {
 
 func savedRankingResponse(entry savedrankings.Entry) map[string]any {
 	return map[string]any{
-		"id":                 entry.ID,
-		"name":               entry.Name,
-		"system":             entry.Query.System,
-		"startDate":          entry.Query.StartDate,
-		"endDate":            entry.Query.EndDate,
-		"minTournaments":     entry.Query.MinTournaments,
-		"tournamentNameLike": entry.Query.TournamentNameLike,
-		"savedAt":            entry.SavedAt,
-		"generatedAt":        entry.Snapshot.GeneratedAt,
-		"totalPlayers":       entry.Snapshot.TotalPlayers,
-		"isDefault":          entry.IsDefault,
+		"id":                    entry.ID,
+		"doublesMinTournaments": entry.Snapshot.DoublesMinTournaments,
+		"name":                  entry.Name,
+		"system":                entry.Query.System,
+		"startDate":             entry.Query.StartDate,
+		"endDate":               entry.Query.EndDate,
+		"minTournaments":        entry.Query.MinTournaments,
+		"tournamentNameLike":    entry.Query.TournamentNameLike,
+		"savedAt":               entry.SavedAt,
+		"generatedAt":           entry.Snapshot.GeneratedAt,
+		"totalPlayers":          entry.Snapshot.TotalPlayers,
+		"isDefault":             entry.IsDefault,
+		"autoRefresh":           entry.AutoRefresh,
 	}
 }
 
@@ -1579,7 +1891,12 @@ func (a *app) staticHandler() http.Handler {
 		}
 		if path == "/ranking" || path == "/ranking/" || path == "/ranking.html" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write(a.publicRankingHTML(rankingHTML))
+			w.Header().Set("Cache-Control", "no-cache")
+			page := a.publicRankingHTML(rankingHTML)
+			if path == "/ranking/" {
+				page = []byte(strings.Replace(string(page), "<head>", `<head><base href="../">`, 1))
+			}
+			_, _ = w.Write(page)
 			return
 		}
 		if strings.Contains(filepath.Base(path), ".") {
@@ -1594,12 +1911,19 @@ func (a *app) staticHandler() http.Handler {
 
 // Link preview crawlers need metadata in the initial HTML response, before JS runs.
 func (a *app) publicRankingHTML(page []byte) []byte {
+	showPoints := a.league() != "comeleeammy"
 	title := "CO Melee"
-	description := "View the latest CO Melee rankings, player records, and tournament results."
+	if a.league() == "comeleeammy" {
+		title = "CO Melee Amateur"
+	}
+	description := "View the latest " + title + " rankings, player records, and tournament results."
 	db, err := sql.Open("sqlite3", "file:"+a.dbPath+"?mode=ro&_busy_timeout=1000")
 	if err == nil {
 		defer db.Close()
-		if entry, err := savedrankings.NewService(db).GetDefault(); err == nil {
+		if enabled, err := a.showAttendancePoints(db); err == nil {
+			showPoints = enabled
+		}
+		if entry, err := savedrankings.NewService(db, a.league()).GetDefault(); err == nil {
 			description = fmt.Sprintf("%s rankings • %s to %s • %d players.", strings.ToUpper(entry.Query.System), entry.Query.StartDate, entry.Query.EndDate, entry.Snapshot.TotalPlayers)
 			leaders := []string{}
 			for i, player := range entry.Snapshot.Players {
@@ -1625,7 +1949,11 @@ func (a *app) publicRankingHTML(page []byte) []byte {
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="%s" />
     <meta name="twitter:description" content="%s" />`, title, description, title, description, title, description)
-	return []byte(strings.Replace(string(page), "<title>Tourknee Rankings</title>", metadata, 1))
+	result := strings.Replace(string(page), "<title>Tourknee Rankings</title>", metadata, 1)
+	if !showPoints {
+		result = strings.Replace(result, `<body class="public-ranking-page">`, `<body class="public-ranking-page" data-hide-points>`, 1)
+	}
+	return []byte(result)
 }
 
 func requestLogMiddleware(next http.Handler) http.Handler {
@@ -1679,6 +2007,8 @@ func (a *app) handleSyncAction(w http.ResponseWriter, r *http.Request, action st
 		return
 	}
 
+	a.syncLock().Lock()
+	defer a.syncLock().Unlock()
 	runner, err := a.newSyncRunner()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -1697,8 +2027,8 @@ func (a *app) handleSyncAction(w http.ResponseWriter, r *http.Request, action st
 	})
 }
 
-func openSyncRepo(dbPath string) (*synccore.Repository, error) {
-	repo, err := synccore.Open(dbPath, "")
+func openSyncRepo(dbPath, league string) (*synccore.Repository, error) {
+	repo, err := synccore.Open(dbPath, league)
 	if err != nil {
 		return nil, err
 	}
@@ -1728,14 +2058,11 @@ func (a *app) newSyncRunner() (syncRunner, error) {
 	if a.syncRunnerFactory != nil {
 		return a.syncRunnerFactory()
 	}
-	leagueSlug := strings.TrimSpace(a.leagueSlug)
-	if leagueSlug == "" {
-		var err error
-		leagueSlug, err = detectLeagueSlug(a.dbPath)
-		if err != nil {
-			return nil, err
-		}
-	}
+	return a.newManagedSyncRunner()
+}
+
+func (a *app) newManagedSyncRunner() (*managedSyncRunner, error) {
+	leagueSlug := a.league()
 	repo, err := synccore.Open(a.dbPath, leagueSlug)
 	if err != nil {
 		return nil, err
@@ -1777,7 +2104,7 @@ func openAppDB(dbPath string) (*sql.DB, error) {
 	return db, nil
 }
 
-func openSavedRankingService(dbPath string) (*savedrankings.Service, error) {
+func openSavedRankingService(dbPath string, leagues ...string) (*savedrankings.Service, error) {
 	db, err := openAppDB(dbPath)
 	if err != nil {
 		return nil, err
@@ -1786,7 +2113,7 @@ func openSavedRankingService(dbPath string) (*savedrankings.Service, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return savedrankings.NewService(db), nil
+	return savedrankings.NewService(db, leagues...), nil
 }
 
 func atoiSafe(value string) int {
@@ -2026,28 +2353,6 @@ func defaultDate(raw string, fallback time.Time) string {
 		}
 	}
 	return fallback.Format("2006-01-02")
-}
-
-func detectLeagueSlug(dbPath string) (string, error) {
-	db, err := openAppDB(dbPath)
-	if err != nil {
-		return "", err
-	}
-	defer db.Close()
-
-	var leagueSlug string
-	err = db.QueryRow(`
-SELECT COALESCE(MAX(league_slug), '')
-FROM tournaments
-WHERE league_slug IS NOT NULL AND league_slug != ''`).Scan(&leagueSlug)
-	if err != nil {
-		return "", err
-	}
-	leagueSlug = strings.TrimSpace(leagueSlug)
-	if leagueSlug == "" {
-		return "", fmt.Errorf("could not determine league slug from database; set BRAACKET_LEAGUE_SLUG")
-	}
-	return leagueSlug, nil
 }
 
 func defaultHeaderProfile() synccore.HeaderProfile {

@@ -59,7 +59,7 @@ type opponentRecord struct {
 	losses           int
 }
 
-func ComputeExport(dbPath string, startDate string, endDate string, minimumTournaments int, tournamentNameLike string) ([]map[string]interface{}, error) {
+func ComputeExport(dbPath string, league string, startDate string, endDate string, minimumTournaments int, tournamentNameLike string) ([]map[string]interface{}, error) {
 	if err := assertISODate(startDate, "start date"); err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func ComputeExport(dbPath string, startDate string, endDate string, minimumTourn
 	defer db.Close()
 
 	namePattern := buildTournamentNamePattern(tournamentNameLike)
-	attendanceRows, err := queryAttendanceRows(db, startDate, endDate, namePattern)
+	attendanceRows, err := queryAttendanceRows(db, league, startDate, endDate, namePattern)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func ComputeExport(dbPath string, startDate string, endDate string, minimumTourn
 		return []map[string]interface{}{}, nil
 	}
 
-	matchRows, err := queryMatchRows(db, startDate, endDate, namePattern)
+	matchRows, err := queryMatchRows(db, league, startDate, endDate, namePattern)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func ComputeExport(dbPath string, startDate string, endDate string, minimumTourn
 		updateRecords(recordsByPlayerID, row.player1CanonicalID, row.player2CanonicalID, row.winnerCanonicalID)
 	}
 
-	nameByPlayerID, err := queryRecentNames(db, startDate, endDate, namePattern, eligiblePlayerSet)
+	nameByPlayerID, err := queryRecentNames(db, league, startDate, endDate, namePattern, eligiblePlayerSet)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +330,7 @@ func collectOpponentRecords(playerRecords map[int]record, rankByPlayerID map[int
 	return records
 }
 
-func queryAttendanceRows(db *sql.DB, startDate string, endDate string, namePattern sql.NullString) ([]attendanceTournamentRow, error) {
+func queryAttendanceRows(db *sql.DB, league string, startDate string, endDate string, namePattern sql.NullString) ([]attendanceTournamentRow, error) {
 	rows, err := db.Query(`
 SELECT
   tp.canonical_player_id,
@@ -338,12 +338,12 @@ SELECT
   t.name
 FROM tournament_players tp
 JOIN tournaments t ON t.id = tp.tournament_id
-WHERE t.queue_state = 'imported'
+WHERE t.league_slug = ? AND t.queue_state = 'imported'
   AND t.tournament_date IS NOT NULL
   AND t.tournament_date >= ?
   AND t.tournament_date <= ?
   AND (? IS NULL OR t.name LIKE ?)
-  AND tp.canonical_player_id IS NOT NULL`, startDate, endDate, namePattern, namePattern)
+  AND tp.canonical_player_id IS NOT NULL`, league, startDate, endDate, namePattern, namePattern)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +360,7 @@ WHERE t.queue_state = 'imported'
 	return results, rows.Err()
 }
 
-func queryMatchRows(db *sql.DB, startDate string, endDate string, namePattern sql.NullString) ([]matchRow, error) {
+func queryMatchRows(db *sql.DB, league string, startDate string, endDate string, namePattern sql.NullString) ([]matchRow, error) {
 	rows, err := db.Query(`
 SELECT
   m.id,
@@ -376,7 +376,7 @@ JOIN tournaments t ON t.id = m.tournament_id
 JOIN tournament_players tp1 ON tp1.id = m.player1_tournament_player_id
 JOIN tournament_players tp2 ON tp2.id = m.player2_tournament_player_id
 JOIN tournament_players tw ON tw.id = m.winner_tournament_player_id
-WHERE t.queue_state = 'imported'
+WHERE t.league_slug = ? AND t.queue_state = 'imported'
   AND t.tournament_date IS NOT NULL
   AND t.tournament_date >= ?
   AND t.tournament_date <= ?
@@ -384,7 +384,7 @@ WHERE t.queue_state = 'imported'
   AND tp1.canonical_player_id IS NOT NULL
   AND tp2.canonical_player_id IS NOT NULL
   AND tw.canonical_player_id IS NOT NULL
-ORDER BY t.tournament_date ASC, t.id ASC, m.id ASC`, startDate, endDate, namePattern, namePattern)
+ORDER BY t.tournament_date ASC, t.id ASC, m.id ASC`, league, startDate, endDate, namePattern, namePattern)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +401,7 @@ ORDER BY t.tournament_date ASC, t.id ASC, m.id ASC`, startDate, endDate, namePat
 	return results, rows.Err()
 }
 
-func queryRecentNames(db *sql.DB, startDate string, endDate string, namePattern sql.NullString, eligiblePlayerSet map[int]struct{}) (map[int]string, error) {
+func queryRecentNames(db *sql.DB, league string, startDate string, endDate string, namePattern sql.NullString, eligiblePlayerSet map[int]struct{}) (map[int]string, error) {
 	rows, err := db.Query(`
 SELECT
   tp.canonical_player_id,
@@ -411,13 +411,13 @@ SELECT
   tp.id
 FROM tournament_players tp
 JOIN tournaments t ON t.id = tp.tournament_id
-WHERE t.queue_state = 'imported'
+WHERE t.league_slug = ? AND t.queue_state = 'imported'
   AND t.tournament_date IS NOT NULL
   AND t.tournament_date >= ?
   AND t.tournament_date <= ?
   AND (? IS NULL OR t.name LIKE ?)
   AND tp.canonical_player_id IS NOT NULL
-ORDER BY t.tournament_date DESC, t.id DESC, tp.id DESC`, startDate, endDate, namePattern, namePattern)
+ORDER BY t.tournament_date DESC, t.id DESC, tp.id DESC`, league, startDate, endDate, namePattern, namePattern)
 	if err != nil {
 		return nil, err
 	}

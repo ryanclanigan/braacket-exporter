@@ -10,7 +10,7 @@ import (
 
 func TestAttendancePoints(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "attendance.sqlite")
-	setupSQLiteFixture(t, path, `CREATE TABLE tournaments (id INTEGER PRIMARY KEY,name TEXT,tournament_date TEXT,queue_state TEXT);
+	setupSQLiteFixture(t, path, `CREATE TABLE tournaments (id INTEGER PRIMARY KEY,name TEXT,tournament_date TEXT,queue_state TEXT, league_slug TEXT DEFAULT 'comelee');
  CREATE TABLE tournament_players (id INTEGER PRIMARY KEY,tournament_id INTEGER,canonical_player_id INTEGER,placement INTEGER);
  CREATE TABLE matches (tournament_id INTEGER,player1_tournament_player_id INTEGER,player2_tournament_player_id INTEGER,winner_tournament_player_id INTEGER,player1_score INTEGER,player2_score INTEGER);`)
 	db, err := openAppDB(path)
@@ -20,7 +20,7 @@ func TestAttendancePoints(t *testing.T) {
 	defer db.Close()
 	add := func(id, size int, name, date string, winner bool) {
 		t.Helper()
-		_, err = db.Exec(`INSERT INTO tournaments VALUES (?,?,?,'imported')`, id, name, date)
+		_, err = db.Exec(`INSERT INTO tournaments (id,name,tournament_date,queue_state) VALUES (?,?,?,'imported')`, id, name, date)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +54,7 @@ func TestAttendancePoints(t *testing.T) {
 	}
 	add(16, 32, "Outside", "2025-01-01", true)
 	add(17, 32, "Large - Regen", "2026-01-04", true) // Same event, no extra attendance or points.
-	totals, err := loadAttendance(db, "2026-01-01", "2026-01-31", "")
+	totals, err := loadAttendance(db, "comelee", "2026-01-01", "2026-01-31", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestAttendancePoints(t *testing.T) {
 	if got := totals[2]; got.Points != 14 || got.Events != 15 {
 		t.Fatalf("DQ opponent should still earn attendance: %+v", got)
 	}
-	filtered, err := loadAttendance(db, "2026-01-01", "2026-01-31", "Foco")
+	filtered, err := loadAttendance(db, "comelee", "2026-01-01", "2026-01-31", "Foco")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +108,11 @@ func TestAttendanceWinner(t *testing.T) {
 func TestPlayerEventsExcludeDQ(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dq.sqlite")
 	setupSQLiteFixture(t, path, `CREATE TABLE players (id INTEGER,name TEXT);
- CREATE TABLE tournaments (id INTEGER,braacket_id TEXT,url TEXT,name TEXT,tournament_date TEXT,queue_state TEXT);
+ CREATE TABLE tournaments (id INTEGER,braacket_id TEXT,url TEXT,name TEXT,tournament_date TEXT,queue_state TEXT, league_slug TEXT DEFAULT 'comelee');
  CREATE TABLE tournament_players (id INTEGER,tournament_id INTEGER,canonical_player_id INTEGER);
  CREATE TABLE matches (tournament_id INTEGER,player1_tournament_player_id INTEGER,player2_tournament_player_id INTEGER,player1_score INTEGER,player2_score INTEGER);
  INSERT INTO players VALUES (1,'Kacey'),(2,'Opponent');
- INSERT INTO tournaments VALUES (1,'cabin','https://example.com','Cabin Fever','2026-10-09','imported'),(2,'played','https://example.com','Played Event','2026-10-10','imported'),(3,'cabin-main','https://example.com','Cabin Fever - Main','2026-10-09','imported');
+ INSERT INTO tournaments (id,braacket_id,url,name,tournament_date,queue_state) VALUES (1,'cabin','https://example.com','Cabin Fever','2026-10-09','imported'),(2,'played','https://example.com','Played Event','2026-10-10','imported'),(3,'cabin-main','https://example.com','Cabin Fever - Main','2026-10-09','imported');
  INSERT INTO tournament_players VALUES (11,1,1),(12,1,2),(13,1,1),(21,2,1),(22,2,2),(31,3,1);
  INSERT INTO matches VALUES (1,13,12,-1,0),(2,21,22,0,2);`)
 	db, err := openAppDB(path)
@@ -120,14 +120,14 @@ func TestPlayerEventsExcludeDQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	got, err := loadPlayerEvents(db, 1, "2026-10-01", "2026-10-31", "")
+	got, err := loadPlayerEvents(db, "comelee", 1, "2026-10-01", "2026-10-31", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.TotalEvents != 1 || got.Events[0].EventName != "Played Event" {
 		t.Fatalf("DQ alias leaked or real 0-score removed: %+v", got)
 	}
-	got, err = loadPlayerEvents(db, 2, "2026-10-01", "2026-10-31", "")
+	got, err = loadPlayerEvents(db, "comelee", 2, "2026-10-01", "2026-10-31", "")
 	if err != nil {
 		t.Fatal(err)
 	}

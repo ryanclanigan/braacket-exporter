@@ -41,11 +41,11 @@ func main() {
 	var players []map[string]interface{}
 	switch config.system {
 	case "colley":
-		players, err = colley.ComputeExport(config.dbPath, config.startDate, config.endDate, config.minimumTournaments, config.tournamentNameLike)
+		players, err = colley.ComputeExport(config.dbPath, envOrDefault("BRAACKET_LEAGUE_SLUG", "comelee"), config.startDate, config.endDate, config.minimumTournaments, config.tournamentNameLike)
 	case "elo":
-		players, err = elo.ComputeExport(config.dbPath, config.startDate, config.endDate, config.minimumTournaments, config.tournamentNameLike)
+		players, err = elo.ComputeExport(config.dbPath, envOrDefault("BRAACKET_LEAGUE_SLUG", "comelee"), config.startDate, config.endDate, config.minimumTournaments, config.tournamentNameLike)
 	case "trueskill":
-		players, err = trueskill.ComputeExport(config.dbPath, config.startDate, config.endDate, config.minimumTournaments, config.tournamentNameLike)
+		players, err = trueskill.ComputeExport(config.dbPath, envOrDefault("BRAACKET_LEAGUE_SLUG", "comelee"), config.startDate, config.endDate, config.minimumTournaments, config.tournamentNameLike)
 	default:
 		err = fmt.Errorf("unsupported ranking system: %s", config.system)
 	}

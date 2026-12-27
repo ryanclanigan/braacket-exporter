@@ -84,11 +84,14 @@ VALUES (101, 11, 12);
 func TestPlayerSearchPrioritizesExactNames(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "search.sqlite")
 	setupSQLiteFixture(t, path, `
+CREATE TABLE tournaments (id INTEGER,league_slug TEXT);
+INSERT INTO tournaments VALUES (1,'comelee'),(2,'comelee');
+
  CREATE TABLE players (id INTEGER, name TEXT, braacket_league_player_id TEXT);
  CREATE TABLE tournament_players (id INTEGER, tournament_id INTEGER, canonical_player_id INTEGER);
  CREATE TABLE matches (id INTEGER, player1_tournament_player_id INTEGER, player2_tournament_player_id INTEGER);
  INSERT INTO players VALUES (1,'E',NULL),(2,'Else',NULL),(3,'Alice',NULL);
- INSERT INTO tournament_players VALUES (1,1,3),(2,2,3),(3,1,2);`)
+ INSERT INTO tournament_players VALUES (1,1,3),(2,2,3),(3,1,2),(4,1,1);`)
 	server := &app{dbPath: path}
 	recorder := httptest.NewRecorder()
 	server.handlePlayers(recorder, httptest.NewRequest(http.MethodGet, "/api/players?search=e&limit=2", nil))
@@ -173,6 +176,13 @@ VALUES
   (102, 2, 21, 22, 21, 3, 0);
 `)
 
+	for _, system := range []string{"elo", "colley", "trueskill"} {
+		ammy := &app{dbPath: dbPath, leagueSlug: "comeleeammy"}
+		players, _, err := ammy.computeRankingPlayers(system, "2026-01-01", "2026-01-31", 1, "")
+		if err != nil || len(players) != 0 {
+			t.Fatalf("%s leaked main league results: %v %v", system, players, err)
+		}
+	}
 	server := &app{
 		dbPath: dbPath,
 		cache:  rankingCache{items: map[string]cachedRankingResult{}},
@@ -362,7 +372,8 @@ VALUES
 	}
 }
 
-func TestSavedRankingsAPIHandlers(t *testing.T) {
+func savedRankingFixture(t *testing.T) string {
+	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "saved-rankings.sqlite")
 	setupSQLiteFixture(t, dbPath, `
 CREATE TABLE tournaments (
@@ -414,6 +425,12 @@ VALUES
   (101, 1, 11, 12, 11, 3, 1),
   (102, 2, 21, 22, 21, 3, 0);
 `)
+
+	return dbPath
+}
+
+func TestSavedRankingsAPIHandlers(t *testing.T) {
+	dbPath := savedRankingFixture(t)
 
 	server := &app{
 		dbPath: dbPath,
@@ -556,6 +573,9 @@ func TestSavedRankingsAPIValidatesRequest(t *testing.T) {
 func TestRegionAPIHandlers(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "regions.sqlite")
 	setupSQLiteFixture(t, dbPath, `
+CREATE TABLE tournaments (id INTEGER,league_slug TEXT);
+INSERT INTO tournaments VALUES (1,'comelee'),(2,'comelee');
+
 CREATE TABLE players (
   id INTEGER PRIMARY KEY,
   canonical_name TEXT,
@@ -574,6 +594,7 @@ CREATE TABLE matches (
   player1_tournament_player_id INTEGER,
   player2_tournament_player_id INTEGER
 );
+INSERT INTO tournament_players VALUES (1,1,1);
 INSERT INTO players (id, canonical_name, braacket_league_player_id, name, first_seen_at, last_seen_at)
 VALUES
   (1, 'league:lp1', 'lp1', 'Alice', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
@@ -1273,7 +1294,7 @@ VALUES
   (102, 2, 21, 22, 22, 2, 3);
 `)
 
-	exported, err := colley.ComputeExport(dbPath, "2026-01-01", "2026-01-31", 2, "Wednesday")
+	exported, err := colley.ComputeExport(dbPath, "comelee", "2026-01-01", "2026-01-31", 2, "Wednesday")
 	if err != nil {
 		t.Fatal(err)
 	}

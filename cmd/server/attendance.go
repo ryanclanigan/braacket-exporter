@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -84,14 +86,14 @@ func bracketAttendanceWinner(b *attendanceBracket) int {
 	return 0
 }
 
-func loadAttendance(db *sql.DB, start, end, filter string) (map[int]*attendanceTotal, error) {
+func loadAttendance(db *sql.DB, league string, start, end, filter string) (map[int]*attendanceTotal, error) {
 	pattern := buildTournamentNamePattern(filter)
 	brackets := map[int]*attendanceBracket{}
 	entries := map[int]*attendanceEntrant{}
-	rows, err := db.Query(`SELECT t.id, t.name, t.tournament_date, tp.id, tp.canonical_player_id, tp.placement
+	rows, err := db.Query(`SELECT t.id, COALESCE(t.name, 'Tournament ' || t.id), t.tournament_date, tp.id, tp.canonical_player_id, tp.placement
  FROM tournaments t JOIN tournament_players tp ON tp.tournament_id=t.id
- WHERE t.queue_state='imported' AND t.tournament_date>=? AND t.tournament_date<=?
- AND (? IS NULL OR t.name LIKE ?)`, start, end, pattern, pattern)
+ WHERE t.league_slug=? AND t.queue_state='imported' AND t.tournament_date>=? AND t.tournament_date<=?
+ AND (? IS NULL OR t.name LIKE ?)`, league, start, end, pattern, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -129,8 +131,8 @@ func loadAttendance(db *sql.DB, start, end, filter string) (map[int]*attendanceT
 	}
 	rows, err = db.Query(`SELECT m.player1_tournament_player_id,m.player2_tournament_player_id,m.winner_tournament_player_id,m.player1_score,m.player2_score
  FROM matches m JOIN tournaments t ON t.id=m.tournament_id
- WHERE t.queue_state='imported' AND t.tournament_date>=? AND t.tournament_date<=?
- AND (? IS NULL OR t.name LIKE ?)`, start, end, pattern, pattern)
+ WHERE t.league_slug=? AND t.queue_state='imported' AND t.tournament_date>=? AND t.tournament_date<=?
+ AND (? IS NULL OR t.name LIKE ?)`, league, start, end, pattern, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +231,50 @@ func loadAttendance(db *sql.DB, start, end, filter string) (map[int]*attendanceT
 	return totals, nil
 }
 
+type attendanceStanding struct {
+	PlayerID int    `json:"playerId"`
+	Name     string `json:"name"`
+	Events   int    `json:"events"`
+	Points   int    `json:"points"`
+	Series   int    `json:"series"`
+}
+
+func attendanceStandings(db *sql.DB, totals map[int]*attendanceTotal, sortBy string) ([]attendanceStanding, error) {
+	rows, err := db.Query("SELECT id, name FROM players")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	standings := make([]attendanceStanding, 0, len(totals))
+	for rows.Next() {
+		var row attendanceStanding
+		if err := rows.Scan(&row.PlayerID, &row.Name); err != nil {
+			return nil, err
+		}
+		if total := totals[row.PlayerID]; total != nil && total.Events > 0 {
+			row.Events, row.Points, row.Series = total.Events, total.Points, len(total.Series)
+			standings = append(standings, row)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	value := func(row attendanceStanding) int {
+		switch sortBy {
+		case "points":
+			return row.Points
+		case "series":
+			return row.Series
+		default:
+			return row.Events
+		}
+	}
+	slices.SortFunc(standings, func(a, b attendanceStanding) int {
+		return cmp.Or(cmp.Compare(value(b), value(a)), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.PlayerID, b.PlayerID))
+	})
+	return standings, nil
+}
+
 func (a *app) handleAttendance(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
@@ -251,10 +297,29 @@ func (a *app) handleAttendance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	totals, err := loadAttendance(db, start, end, strings.TrimSpace(r.URL.Query().Get("tournamentNameLike")))
+	totals, err := loadAttendance(db, a.league(), start, end, strings.TrimSpace(r.URL.Query().Get("tournamentNameLike")))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, totals)
+	sortBy := r.URL.Query().Get("sort")
+	if sortBy == "" {
+		writeJSON(w, http.StatusOK, totals)
+		return
+	}
+	if sortBy != "events" && sortBy != "points" && sortBy != "series" {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("sort must be events, points, or series"))
+		return
+	}
+	standings, err := attendanceStandings(db, totals, sortBy)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	limit := defaultLimit(r.URL.Query().Get("limit"))
+	offset := min(defaultOffset(r.URL.Query().Get("offset")), len(standings))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"players":      standings[offset:min(offset+limit, len(standings))],
+		"totalPlayers": len(standings),
+	})
 }
