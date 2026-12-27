@@ -555,7 +555,11 @@ test("public ranking page shows the default ranking without admin controls", asy
           startDate: "2026-01-01",
           endDate: "2026-06-30",
           minTournaments: 3,
-          players: [{ rank: 1, name: "Published Player", score: 1234, wins: 10, losses: 2, tournaments: 8, records: [{ opponent: "Rival", wins: 2, losses: 1, opponentRank: 2 }] }],
+          players: [{ rank: 1, name: "Published Player", score: 1234, wins: 10, losses: 2, tournaments: 8, records: [
+            { opponent: "Rival", wins: 2, losses: 1, opponentRank: 2 },
+            { opponent: "Ahead", wins: 1, losses: 2, opponentRank: 3 },
+            { opponent: "Even", wins: 1, losses: 1, opponentRank: 4 },
+          ] }],
         },
       },
     });
@@ -575,7 +579,19 @@ test("public ranking page shows the default ranking without admin controls", asy
   await page.locator(".public-ranking-row").click();
   await expect(page.locator(".ranking-detail-row")).toBeVisible();
   await expect(page.locator(".ranking-detail-row")).toContainText("Rival");
-  await expect(page.locator(".ranking-h2h-item")).toHaveAttribute("style", /--h2h-bg:/);
+  const matchups = page.locator(".ranking-h2h-item");
+  const colors = await matchups.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor));
+  const channels = colors.map(color => color.match(/\d+/g)!.map(Number));
+  expect(channels[0][1]).toBeGreaterThan(channels[0][0]);
+  expect(channels[1][0]).toBeGreaterThan(channels[1][1]);
+  expect(Math.min(channels[2][0], channels[2][1])).toBeGreaterThan(channels[2][2]);
+  await page.route("**/api/matchup-events?*", route => route.fulfill({ json: { events: [] } }));
+  await matchups.nth(1).hover();
+  await expect(matchups.nth(1)).toHaveCSS("background-color", colors[1]);
+  await matchups.nth(1).click();
+  await page.mouse.move(0, 0);
+  await expect(matchups.nth(1)).toHaveAttribute("aria-expanded", "true");
+  await expect(matchups.nth(1)).toHaveCSS("background-color", colors[1]);
   expect(liveRankingRequests).toBe(0);
   await expect(page.locator(".sidebar")).toHaveCount(0);
   await expect(page.locator("#sync")).toHaveCount(0);
