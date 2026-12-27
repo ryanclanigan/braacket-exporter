@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin sign in · Tourknee</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="login-page">
+<main>
+<img width="56" src="assets/tourknee-mark.svg" alt="">
+<p class="eyebrow">Tourknee</p>
+<h1>Admin sign in</h1>
+<form action="login" method="post">
+<label>Username <input type="text" name="username" autocomplete="username" required autofocus></label>
+<label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+{{if .}}<p role="alert">{{.}}</p>{{end}}
+<button class="button-primary">Sign in</button>
+</form>
+<a href="ranking">View public rankings →</a>
+</main>
+<script>document.forms[0].action += location.search;</script>
+</body></html>
