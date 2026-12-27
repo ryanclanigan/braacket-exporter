@@ -10,10 +10,11 @@ import (
 )
 
 var (
-	parrySlugSuffix  = regexp.MustCompile(`-[0-9a-f]{8}$`)
-	parryEdition     = regexp.MustCompile(`\s+(?:#\s*)?(?:[0-9]+|[IVXLCDM]+)\b.*$`)
-	parrySlugEdition = regexp.MustCompile(`-(?:[0-9]+|i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii|xiii|xiv|xv|xvi|xvii|xviii|xix|xx)(?:-|$).*$`)
-	parrySafeSlug    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	errNotMeleeSingles = errors.New("not a Melee singles event")
+	parrySlugSuffix    = regexp.MustCompile(`-[0-9a-f]{8}$`)
+	parryEdition       = regexp.MustCompile(`\s+(?:#\s*)?(?:[0-9]+|[IVXLCDM]+)\b.*$`)
+	parrySlugEdition   = regexp.MustCompile(`-(?:[0-9]+|i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii|xiii|xiv|xv|xvi|xvii|xviii|xix|xx)(?:-|$).*$`)
+	parrySafeSlug      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 )
 
 type parrySeries struct {
@@ -92,6 +93,31 @@ func (s *Service) SyncParrySeries() (int, error) {
 	return count, errors.Join(errors.Join(problems...), s.repo.FinishRun(runID, status, summary))
 }
 
+// A series may rename its main singles bracket when adding a second game.
+// Do not infer a rename if the original event is still on the schedule.
+func (series *parrySeries) eventPreferences(league string, tournament parrySearchTournament, slug string) (map[string]bool, bool) {
+	prefs, tracked := series.events[slug]
+	if tracked || league != "comelee" {
+		return prefs, tracked
+	}
+	var alt string
+	switch slug {
+	case "singles":
+		alt = "melee-singles"
+	case "melee-singles":
+		alt = "singles"
+	default:
+		return nil, false
+	}
+	for _, e := range tournament.events {
+		if e.slug == alt {
+			return nil, false
+		}
+	}
+	prefs, tracked = series.events[alt]
+	return prefs, tracked
+}
+
 func (s *Service) syncParrySeries(runID int, key string, series *parrySeries, imported map[string]bool) (int, error) {
 	tournaments, err := s.findParrySeries(key, series)
 	if err != nil {
@@ -101,7 +127,7 @@ func (s *Service) syncParrySeries(runID int, key string, series *parrySeries, im
 	var problems []error
 	for _, tournament := range tournaments {
 		for _, event := range tournament.events {
-			preferences, tracked := series.events[event.slug]
+			preferences, tracked := series.eventPreferences(s.repo.leagueSlug, tournament, event.slug)
 			if !tracked && s.repo.leagueSlug == amateurLeague && amateurName(event.slug) && singlesLabel(event.slug) {
 				tracked = true
 				preferences = map[string]bool{}
@@ -142,7 +168,7 @@ func (s *Service) importSeriesEvent(runID int, url string, prefs map[string]bool
 	// within this run. The next run starts fresh and can retry failures.
 	imported[url] = true
 	if err := s.syncParryEventSelected(url, false, nil, prefs); err != nil {
-		if errors.Is(err, errNoAmateur) || errors.Is(err, errAlreadyOnBraacket) {
+		if errors.Is(err, errNotMeleeSingles) || errors.Is(err, errNoAmateur) || errors.Is(err, errAlreadyOnBraacket) {
 			return 0, s.repo.IncrementRunCounter(runID, "skipped_count", 1)
 		}
 		return 0, errors.Join(fmt.Errorf("%s: %w", url, err), s.repo.IncrementRunCounter(runID, "failed_count", 1))
@@ -255,7 +281,7 @@ ORDER BY t.tournament_date DESC, t.id DESC`, strings.TrimSpace(leagueSlug))
 		group := series[key]
 		if group == nil {
 			title, _, _ := strings.Cut(name, " - ")
-			query := strings.TrimSpace(parryEdition.ReplaceAllString(title, ""))
+			query := strings.TrimSpace(strings.TrimRight(parryEdition.ReplaceAllString(title, ""), "?"))
 			if query == "" {
 				continue
 			}

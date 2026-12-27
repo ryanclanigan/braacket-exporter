@@ -271,6 +271,12 @@ func (s *Service) syncParryEventSelected(eventURL string, force bool, selectors 
 				return errNoAmateur
 			}
 		case "comelee":
+			if (event.Game.Name != "" && !strings.EqualFold(event.Game.Name, "Super Smash Bros. Melee")) || event.EntrantSize > 1 {
+				if err := s.repo.FinishRun(runID, "succeeded", "Skipped non-Melee or team event"); err != nil {
+					return err
+				}
+				return errNotMeleeSingles
+			}
 			var main []ParryPhase
 			for _, phase := range event.PhasesList {
 				if !amateurName(phase.Name) && !amateurName(event.Name) {

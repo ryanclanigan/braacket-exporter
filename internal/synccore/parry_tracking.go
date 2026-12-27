@@ -46,7 +46,40 @@ WHERE league_slug = COALESCE(NULLIF(?, ''), (SELECT MAX(league_slug) FROM tourna
 			group.events[event] = map[string]bool{}
 		}
 	}
-	return series, imported, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err := r.loadParrySources(leagueSlug, imported); err != nil {
+		return nil, nil, err
+	}
+	return series, imported, nil
+}
+
+// Backfilling an early edition can put previously imported Braacket events
+// inside the nightly search window. Source links identify them without making
+// those historical events new series seeds.
+func (r *Repository) loadParrySources(league string, imported map[string]bool) error {
+	var exists bool
+	if err := r.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='braacket_event_sources')").Scan(&exists); err != nil || !exists {
+		return err
+	}
+	rows, err := r.db.Query(`SELECT s.source_url FROM braacket_event_sources s
+ JOIN tournaments t ON s.tournament_id=t.id
+ WHERE t.league_slug=? AND t.last_imported_at IS NOT NULL`, league)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		if tournament, event, _, err := ParseParryEventURL(raw); err == nil {
+			imported["https://parry.gg/"+tournament+"/"+event] = true
+		}
+	}
+	return rows.Err()
 }
 
 func (r *Repository) SetParrySeriesEnabled(prefix string, enabled bool) error {

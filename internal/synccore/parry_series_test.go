@@ -181,3 +181,47 @@ func TestParrySeriesSelectorsFollowSelectedPhases(t *testing.T) {
 		t.Fatal("expected an incomplete selected bracket to prevent import")
 	}
 }
+
+func TestParrySinglesRename(t *testing.T) {
+	for _, pair := range [][2]string{{"singles", "melee-singles"}, {"melee-singles", "singles"}} {
+		old, next := pair[0], pair[1]
+		series := parrySeries{events: map[string]map[string]bool{old: {"main/bracket": true}}}
+		tournament := parrySearchTournament{events: []parrySearchEvent{{slug: next}}}
+		if prefs, ok := series.eventPreferences("comelee", tournament, next); !ok || !prefs["main/bracket"] {
+			t.Fatal("lost selected bracket on rename")
+		}
+		for _, slug := range []string{"p-singles", "amateur-singles", "doubles"} {
+			if _, ok := series.eventPreferences("comelee", tournament, slug); ok {
+				t.Fatal(slug)
+			}
+		}
+		if _, ok := series.eventPreferences(amateurLeague, tournament, next); ok {
+			t.Fatal("unexpected amateur fallback")
+		}
+		tournament.events = append(tournament.events, parrySearchEvent{slug: old})
+		if _, ok := series.eventPreferences("comelee", tournament, next); ok {
+			t.Fatal("two distinct events treated as rename")
+		}
+	}
+}
+
+func TestParrySeriesSkipsLinkedBraacketSources(t *testing.T) {
+	repo := openDiscoveryTestRepository(t)
+	defer repo.Close()
+	_, err := repo.db.Exec(`CREATE TABLE IF NOT EXISTS braacket_event_sources(tournament_id INTEGER PRIMARY KEY,source_url TEXT);
+ INSERT INTO tournaments (id,braacket_id,url,league_slug,queue_state,first_seen_at,last_seen_at,last_imported_at)
+ VALUES(81,'archived','https://braacket.com/tournament/archived','comelee','imported','a','a','a');
+ INSERT INTO braacket_event_sources VALUES(81,'https://parry.gg/weekly-5-12345678/singles/main/bracket');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const root = "https://parry.gg/weekly-5-12345678/singles"
+	series, seen, err := repo.trackedParrySeries("comelee")
+	if err != nil || !seen[root] || len(series) != 0 {
+		t.Fatalf("history %v %v %v", series, seen, err)
+	}
+	_, seen, err = repo.trackedParrySeries(amateurLeague)
+	if err != nil || seen[root] {
+		t.Fatalf("leaked history %v %v", seen, err)
+	}
+}
