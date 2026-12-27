@@ -717,7 +717,7 @@ summary:hover,
 }
 .public-ranking-page .record-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 66fr) minmax(0, 34fr);
   gap: 26px;
   padding: 16px 20px;
   align-items: start;
@@ -748,6 +748,19 @@ summary:hover,
 }
 .public-ranking-page .ranking-events-panel ul {
   max-height: 334px;
+}
+@media (min-width: 961px) {
+  .ranking-events-panel .ranking-events-list li {
+    grid-template-columns: 1fr auto;
+    row-gap: 3px;
+    align-items: baseline;
+  }
+  .ranking-events-panel .ranking-event-name {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+  .ranking-events-panel .ranking-events-list time {
+    font-size: 0.75rem;
+  }
 }
 .public-ranking-page .ranking-matchup-toggle {
   background: transparent;
