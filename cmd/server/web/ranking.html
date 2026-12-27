@@ -17,13 +17,88 @@
             <h1>Rankings</h1>
           </div>
         </div>
-        <p id="ranking-summary" class="muted">Loading rankings…</p>
+      <nav id="ranking-format" aria-label="Competition format" hidden>
+        <a href="ranking?league=comelee" data-format="singles">Singles</a>
+        <a href="ranking?league=comelee&amp;format=doubles" data-format="doubles">Doubles</a>
+      </nav>
+        <label class="league-picker"><span>League</span>
+          <select id="league-choice" aria-label="League">
+            <option value="comelee">CO Melee</option>
+            <option value="comeleeammy">CO Melee Amateur</option>
+          </select>
+        </label>
       </header>
+      <p id="ranking-summary" class="muted">Loading rankings…</p>
 
-      <section id="ranking-matchup-picker" class="matchup-picker" aria-label="Compare two players"></section>
+      <div id="ranking-loading" class="ranking-loading" role="status">
+        <span class="ranking-loading-spinner" aria-hidden="true"></span>
+        <strong id="ranking-loading-label">Loading rankings…</strong>
+      </div>
+
+
+
+      <div id="doubles-view" hidden>
+        <details class="ranking-tools">
+          <summary><span>Filters</span><span id="doubles-period"></span></summary>
+          <div id="doubles-source" class="muted" role="status"></div>
+        <form id="doubles-filters" class="public-ranking-filters" method="get">
+          <input type="hidden" name="league" value="comelee" />
+          <input type="hidden" name="format" value="doubles" />
+          <input type="hidden" name="model" value="skill" />
+          <label>Start date <input type="date" name="startDate" required /></label>
+          <label>End date <input type="date" name="endDate" required /></label>
+          <label><span id="minimum-label">Min. events together</span> <input type="number" min="1" name="minTournaments" required /></label>
+          <label>Tournament name <input type="search" name="tournamentNameLike" /></label>
+          <div class="public-ranking-filter-actions">
+            <button type="submit" class="button-primary">Apply filters</button>
+            <a class="doubles-reset" href="ranking?league=comelee&amp;format=doubles">Reset</a>
+          </div>
+        </form>
+        </details>
+        <section class="public-ranking-card" aria-label="Doubles TrueSkill rankings">
+          <div class="board-toolbar">
+          <nav class="ranking-tabs" aria-label="Doubles rating model">
+            <button type="button" class="button-secondary" data-model="skill" aria-pressed="true">Team skill</button>
+            <button type="button" class="button-secondary" data-model="partnership" aria-pressed="false">Partnership</button>
+            <button type="button" class="button-secondary" data-model="individual" aria-pressed="false">Players</button>
+          </nav>
+          <input type="search" id="find-doubles" placeholder="Find a player" aria-label="Find a doubles player">
+          </div>
+          <label class="unique-control"><input type="checkbox" id="unique-teams"> One team per player</label>
+          <p id="doubles-explanation" class="muted" aria-live="polite"></p>
+          <p id="doubles-message" role="status"></p>
+          <div class="table-wrap" id="doubles-table" hidden>
+            <table>
+              <thead><tr><th>Rank</th><th id="participant-label">Team</th><th>Score</th><th>W–L</th><th>Events</th><th>Win %</th></tr></thead>
+              <tbody id="doubles-rows"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div id="singles-view" hidden>
+      <details class="ranking-tools"><summary>Filters</summary>
+      <form id="public-ranking-filters" class="public-ranking-filters" hidden>
+        <label>Start date <input type="date" name="startDate" required /></label>
+        <label>End date <input type="date" name="endDate" required /></label>
+        <label>Tournament name <input type="search" name="tournamentNameLike" /></label>
+        <div class="public-ranking-filter-actions">
+          <button type="submit" class="button-primary">Apply filters</button>
+          <button type="button" class="button-secondary" id="ranking-default">Use published ranking</button>
+        </div>
+      </form></details>
+      <details class="ranking-tools"><summary>Compare players</summary>
+      <section id="ranking-matchup-picker" class="matchup-picker" aria-label="Compare two players"></section></details>
       <div class="public-ranking-layout">
-      <aside class="ranking-attendance-guide" aria-labelledby="attendance-guide-title">
-        <h2 id="attendance-guide-title">Attendance points</h2>
+
+      <section class="public-ranking-card" aria-live="polite">
+        <div id="ranking-error" class="callout warning" hidden></div>
+        <nav class="ranking-tabs" aria-label="Ranking views">
+          <button type="button" class="button-secondary" data-ranking-view="rankings" aria-pressed="true">Rankings</button>
+          <button type="button" class="button-secondary" data-ranking-view="attendance" aria-pressed="false">Attendance</button>
+        </nav>
+      <details data-points-only class="ranking-attendance-guide" aria-labelledby="attendance-guide-title">
+        <summary id="attendance-guide-title">How attendance points work</summary>
         <p>Earn points for events in this ranking period:</p>
         <dl>
           <div><dt>Fewer than 8 entrants</dt><dd>0 points</dd></div>
@@ -33,10 +108,8 @@
         <p><strong>Winner bonus:</strong> +1 point when you win an event with 32+ entrants.</p>
         <p><strong>Series cap:</strong> 8 points per tournament series, including win bonuses. E.g. all Foco Weekly Wednesdays count toward the same cap.</p>
         <p class="muted">Events where you were DQed do not count.</p>
-      </aside>
-      <section class="public-ranking-card" aria-live="polite">
-        <div id="ranking-error" class="callout warning" hidden></div>
-        <div class="table-wrap">
+      </details>
+        <div id="public-ranking-table" class="table-wrap">
           <table>
             <thead>
               <tr>
@@ -45,23 +118,76 @@
                 <th>Score</th>
                 <th>Record</th>
                 <th>Events</th>
-                <th title="Under 8 entrants: 0 points; 8–31: 1; 32+: 2, plus 1 for winning. Maximum 8 per series. DQs excluded.">Attendance points</th>
+                <th data-points-only title="Under 8 entrants: 0 points; 8–31: 1; 32+: 2, plus 1 for winning. Maximum 8 per series. DQs excluded.">Attendance points</th>
               </tr>
             </thead>
             <tbody id="ranking-rows"></tbody>
           </table>
         </div>
+        <div id="public-attendance-table" hidden>
+          <label class="ranking-sort">Sort by
+            <select id="ranking-attendance-sort">
+              <option value="events">Tournaments attended</option>
+              <option data-points-only value="points">Attendance points</option>
+              <option value="series">Series attended</option>
+            </select>
+          </label>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>Player</th><th>Tournaments</th><th data-points-only>Attendance points</th><th>Series</th></tr></thead>
+              <tbody id="public-attendance-rows"></tbody>
+            </table>
+          </div>
+        </div>
+        <nav class="ranking-pagination" aria-label="Pagination" hidden>
+          <button id="ranking-prev" type="button" class="button-secondary">Previous</button>
+          <span id="ranking-page"></span>
+          <button id="ranking-next" type="button" class="button-secondary">Next</button>
+        </nav>
       </section>
+      </div>
       </div>
     </main>
 
+    <script src="league.js"></script>
     <script src="matchup-picker.js"></script>
+    <script src="doubles.js"></script>
     <script>
+      const showPoints = !document.body.hasAttribute("data-hide-points");
+      if (!showPoints) document.querySelectorAll("[data-points-only]").forEach(el => el.remove());
       const matchupPicker = createMatchupPicker(document.querySelector("#ranking-matchup-picker"));
       const summary = document.querySelector("#ranking-summary");
       const rows = document.querySelector("#ranking-rows");
       const errorBox = document.querySelector("#ranking-error");
+      const loading = document.querySelector("#ranking-loading");
+      const loadingLabel = document.querySelector("#ranking-loading-label");
+      const filterForm = document.querySelector("#public-ranking-filters");
+      const viewButtons = [...document.querySelectorAll("[data-ranking-view]")];
+      const rankingTable = document.querySelector("#public-ranking-table");
+      const attendanceTable = document.querySelector("#public-attendance-table");
+      const attendanceRows = document.querySelector("#public-attendance-rows");
+      const attendanceSort = document.querySelector("#ranking-attendance-sort");
+      const defaultRankingButton = document.querySelector("#ranking-default");
+      const pagination = document.querySelector(".ranking-pagination");
+      const previous = document.querySelector("#ranking-prev");
+      const next = document.querySelector("#ranking-next");
+      const pageLabel = document.querySelector("#ranking-page");
+      const pageSize = 50;
+      const pages = { rankings: 0, attendance: 0 };
+      let activeView = "rankings";
       let rankingFilters = {};
+      let publishedRanking;
+      let currentRanking;
+      let attendancePointsRequest;
+      let viewRequest = 0;
+      let periodLoading = "Loading rankings…";
+      let viewLoading = "";
+
+      function updateLoading() {
+        const message = periodLoading || viewLoading;
+        if (message) loadingLabel.textContent = message;
+        loading.hidden = !message;
+      }
 
       function escapeHTML(value) {
         return String(value ?? "")
@@ -157,7 +283,7 @@
         panel.setAttribute("aria-busy", "true");
         panel.textContent = "Loading tournament records…";
         try {
-          const response = await fetch(`api/matchup-events?${params}`);
+          const response = await leagueFetch(`api/matchup-events?${params}`);
           if (!response.ok) throw new Error("Could not load tournament records.");
           const data = await response.json();
           const events = Array.isArray(data.events) ? data.events : [];
@@ -194,7 +320,7 @@
         panel.textContent = "Loading events…";
         const params = new URLSearchParams({ ...rankingFilters, playerId: String(playerId) });
         try {
-          const response = await fetch(`api/player-events?${params}`);
+          const response = await leagueFetch(`api/player-events?${params}`);
           if (!response.ok) throw new Error("Could not load events.");
           const data = await response.json();
           const events = Array.isArray(data.events) ? data.events : [];
@@ -219,9 +345,15 @@
         const cells = [...rows.querySelectorAll(".ranking-attendance")];
         cells.forEach((cell) => { cell.textContent = "…"; });
         try {
-          const response = await fetch(`api/attendance?${new URLSearchParams(rankingFilters)}`);
-          if (!response.ok) throw new Error("Attendance unavailable");
-          const totals = await response.json();
+          attendancePointsRequest ||= leagueFetch(`api/attendance?${new URLSearchParams(rankingFilters)}`).then((response) => {
+            if (!response.ok) throw new Error("Attendance unavailable");
+            return response.json();
+          });
+          const request = attendancePointsRequest;
+          const totals = await request.catch((error) => {
+            if (attendancePointsRequest === request) attendancePointsRequest = undefined;
+            throw error;
+          });
           for (const cell of cells) {
             const total = totals[cell.dataset.playerId] || { points: 0, events: 0, series: {} };
             cell.textContent = total.points;
@@ -236,12 +368,7 @@
         }
       }
 
-      function renderRankings(data, label = "") {
-        void matchupPicker.update(data);
-        rankingFilters = { startDate: data.startDate, endDate: data.endDate };
-        if (data.tournamentNameLike) rankingFilters.tournamentNameLike = data.tournamentNameLike;
-        const players = Array.isArray(data.players) ? data.players : [];
-        summary.textContent = `${label}${data.system || "Colley"} rankings • ${data.startDate} to ${data.endDate} • ${data.minTournaments || 3}+ events`;
+      function renderRankings(players) {
         rows.innerHTML = players.length
           ? players
               .map(
@@ -256,10 +383,10 @@
                     <td>${formatScore(player.score)}</td>
                     <td>${record.wins}–${record.losses}</td>
                     <td>${escapeHTML(events)}</td>
-                    <td class="ranking-attendance" data-player-id="${escapeHTML(player.canonicalPlayerId || "")}">…</td>
+                    ${showPoints ? `<td class="ranking-attendance" data-player-id="${escapeHTML(player.canonicalPlayerId || "")}">…</td>` : ""}
                   </tr>
                   <tr class="ranking-detail-row" data-player-detail="${escapeHTML(playerKey)}" data-player-id="${escapeHTML(player.canonicalPlayerId || "")}" hidden>
-                    <td colspan="6">
+                    <td colspan="${showPoints ? 6 : 5}">
                       <section class="ranking-events-panel" aria-label="Player events">
                         <div class="ranking-h2h-heading"><strong>Events</strong><span class="muted">In this ranking period</span></div>
                         <div class="ranking-events-content" aria-live="polite"></div>
@@ -270,39 +397,181 @@
                 }
               )
               .join("")
-          : `<tr><td colspan="6" class="muted">No players match the default ranking.</td></tr>`;
-        if (players.length) loadAttendancePoints();
+          : `<tr><td colspan="${showPoints ? 6 : 5}" class="muted">No players match the default ranking.</td></tr>`;
+        if (showPoints && players.length) loadAttendancePoints();
+      }
+
+      async function getRankingJSON(url) {
+        const response = await leagueFetch(url);
+        const data = await response.json();
+        if (!response.ok || (data.status && data.status !== "ready")) {
+          throw new Error(data.error || data.message || "Ranking data is unavailable.");
+        }
+        return data;
+      }
+
+      function liveRankingPage(ranking, offset) {
+        const { system, startDate, endDate, minTournaments, tournamentNameLike = "" } = ranking;
+        const params = new URLSearchParams({ system, startDate, endDate, minTournaments, tournamentNameLike, limit: pageSize, offset, includeRecords: true });
+        return getRankingJSON(`api/rankings?${params}`);
+      }
+
+      function showPeriod(ranking) {
+        currentRanking = ranking;
+        const { startDate, endDate, tournamentNameLike = "" } = ranking;
+        rankingFilters = { startDate, endDate, tournamentNameLike };
+        for (const [name, value] of Object.entries(rankingFilters)) filterForm.elements[name].value = value;
+        filterForm.elements.endDate.min = startDate;
+        pages.rankings = pages.attendance = 0;
+        attendancePointsRequest = undefined;
+        const label = ranking.savedRankingName ? `${ranking.savedRankingName} · ` : "";
+        summary.textContent = `${label}${ranking.system || "Colley"} rankings · ${startDate} to ${endDate} · ${ranking.minTournaments || 3}+ events to rank`;
+        filterForm.hidden = false;
+        void matchupPicker.update(ranking);
+      }
+
+      async function renderView() {
+        if (!currentRanking) return;
+        rankingTable.hidden = activeView !== "rankings";
+        attendanceTable.hidden = activeView !== "attendance";
+        for (const button of viewButtons) {
+          button.setAttribute("aria-pressed", String(button.dataset.rankingView === activeView));
+        }
+        const version = ++viewRequest;
+        const offset = pages[activeView] * pageSize;
+        viewLoading = activeView === "rankings" ? "Loading rankings…" : "Loading attendance…";
+        updateLoading();
+        const target = activeView === "rankings" ? rows : attendanceRows;
+        target.setAttribute("aria-busy", "true");
+        errorBox.hidden = true;
+        next.disabled = previous.disabled = true;
+        try {
+          let total;
+          if (activeView === "attendance") {
+            const params = new URLSearchParams({ ...rankingFilters, sort: attendanceSort.value, limit: pageSize, offset });
+            const data = await getRankingJSON(`api/attendance?${params}`);
+            if (version !== viewRequest) return;
+            total = data.totalPlayers;
+            attendanceRows.innerHTML = data.players.length
+              ? data.players.map((player, index) => `<tr><td>${offset + index + 1}</td><td><strong>${escapeHTML(player.name)}</strong></td><td>${player.events}</td>${showPoints ? `<td>${player.points}</td>` : ""}<td>${player.series}</td></tr>`).join("")
+              : `<tr><td colspan="${showPoints ? 5 : 4}" class="muted">No attendance in this period.</td></tr>`;
+          } else {
+            const data = offset === 0 ? currentRanking : currentRanking.savedRankingId
+              ? await savedRankingPage(currentRanking.savedRankingId, offset)
+              : await liveRankingPage(currentRanking, offset);
+            if (version !== viewRequest) return;
+            const players = data.players || [];
+            total = data.totalPlayers ?? players.length;
+            renderRankings(players);
+          }
+          const pageCount = Math.ceil(total / pageSize);
+          if (offset && offset >= total) {
+            pages[activeView] = Math.max(0, pageCount - 1);
+            return renderView();
+          }
+          pagination.hidden = pageCount <= 1;
+          pageLabel.textContent = `Page ${pages[activeView] + 1} of ${pageCount}`;
+          previous.disabled = offset === 0;
+          next.disabled = offset + pageSize >= total;
+        } catch (error) {
+          if (version !== viewRequest) return;
+          errorBox.hidden = false;
+          errorBox.textContent = error.message;
+          pagination.hidden = true;
+          target.innerHTML = "";
+        } finally {
+          if (version === viewRequest || target !== (activeView === "rankings" ? rows : attendanceRows)) {
+            target.removeAttribute("aria-busy");
+          }
+          if (version === viewRequest) {
+            viewLoading = "";
+            updateLoading();
+          }
+        }
+      }
+
+      async function savedRankingPage(id, offset = 0) {
+        const { snapshot } = await getRankingJSON(`api/saved-rankings/${id}?limit=${pageSize}&offset=${offset}`);
+        return snapshot;
       }
 
       async function loadRankings() {
-        const savedRankingsResponse = await fetch("api/saved-rankings");
-        const savedRankings = await savedRankingsResponse.json();
-        if (!savedRankingsResponse.ok) {
-          throw new Error(savedRankings.error || "Failed to load the default ranking.");
+        const saved = await getRankingJSON("api/saved-rankings");
+        const published = (saved.savedRankings || []).find((ranking) => ranking.isDefault);
+        if (published?.id) {
+          publishedRanking = await savedRankingPage(published.id);
+        } else {
+          publishedRanking = await getRankingJSON(`api/rankings?limit=${pageSize}&includeRecords=true`);
         }
-        const defaultRanking = (savedRankings.savedRankings || []).find((ranking) => ranking.isDefault);
-        if (defaultRanking?.id) {
-          const snapshotResponse = await fetch(`api/saved-rankings/${defaultRanking.id}`);
-          const snapshotData = await snapshotResponse.json();
-          if (!snapshotResponse.ok) {
-            throw new Error(snapshotData.error || "Failed to load the default ranking.");
-          }
-          renderRankings(snapshotData.snapshot, `${snapshotData.savedRanking?.name || "Default"} • `);
-          return;
-        }
-
-        const response = await fetch("api/rankings?limit=100&includeRecords=false");
-        const data = await response.json();
-        if (!response.ok || data.status !== "ready") {
-          throw new Error(data.error || data.message || "Rankings are unavailable.");
-        }
-        renderRankings(data);
+        showPeriod(publishedRanking);
+        await renderView();
       }
 
-      loadRankings().catch((error) => {
+      for (const button of viewButtons) {
+        button.addEventListener("click", () => {
+          activeView = button.dataset.rankingView;
+          void renderView();
+        });
+      }
+      attendanceSort.addEventListener("change", () => {
+        pages.attendance = 0;
+        void renderView();
+      });
+      previous.addEventListener("click", () => {
+        pages[activeView]--;
+        void renderView();
+      });
+      next.addEventListener("click", () => {
+        pages[activeView]++;
+        void renderView();
+      });
+      filterForm.elements.startDate.addEventListener("input", () => {
+        filterForm.elements.endDate.min = filterForm.elements.startDate.value;
+      });
+      filterForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const submit = event.submitter;
+        submit.disabled = defaultRankingButton.disabled = true;
+        periodLoading = "Applying ranking filters…";
+        updateLoading();
+        try {
+          const filters = Object.fromEntries(new FormData(filterForm));
+          const data = await liveRankingPage({ ...currentRanking, ...filters }, 0);
+          showPeriod(data);
+          filterForm.closest("details").open = false;
+          await renderView();
+        } catch (error) {
+          errorBox.hidden = false;
+          errorBox.textContent = error.message;
+        } finally {
+          submit.disabled = defaultRankingButton.disabled = false;
+          periodLoading = "";
+          updateLoading();
+        }
+      });
+      defaultRankingButton.addEventListener("click", () => {
+        showPeriod(publishedRanking);
+        filterForm.closest("details").open = false;
+        void renderView();
+      });
+
+      const doublesMode = activeLeague === "comelee" && new URLSearchParams(location.search).get("format") === "doubles";
+      document.querySelector("#ranking-format").hidden = activeLeague !== "comelee";
+      document.querySelector(doublesMode ? "[data-format=doubles]" : "[data-format=singles]").setAttribute("aria-current", "page");
+      document.querySelector("#singles-view").hidden = doublesMode;
+      document.querySelector("#doubles-view").hidden = !doublesMode;
+      (doublesMode ? loadDoublesRankings(summary, getRankingJSON) : loadRankings()).catch((error) => {
+        if (doublesMode) {
+          summary.textContent = "Doubles unavailable";
+          document.querySelector("#doubles-message").textContent = error.message;
+          return;
+        }
         summary.textContent = "Rankings unavailable";
         errorBox.hidden = false;
-        errorBox.textContent = error instanceof Error ? error.message : String(error);
+        errorBox.textContent = error.message;
+      }).finally(() => {
+        periodLoading = "";
+        updateLoading();
       });
 
       rows.addEventListener("click", (event) => {
