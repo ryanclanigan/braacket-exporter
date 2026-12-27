@@ -469,6 +469,77 @@ test("identity reconcile UI reports and repairs mixed and duplicate league ident
   await expect(page.locator("#reconcile-multiple-groups")).toContainText("No groups found.");
 });
 
+test("public filters and keyboard matchup lookup share the selected period", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 800});
+  await page.route("**/api/saved-rankings?*", route => route.fulfill({json: {savedRankings: []}}));
+  await page.route("**/api/rankings?*", route => route.fulfill({json: {
+    status: "ready", system: "colley", minTournaments: 3, totalPlayers: 1,
+    startDate: new URL(route.request().url()).searchParams.get("startDate") || "2026-01-01",
+    endDate: "2026-06-30",
+    players: [{rank: 1, canonicalPlayerId: 1, name: "Alice", score: .6, tournaments: 4, records: []}],
+  }}));
+  await page.route("**/api/ranking-players?*", route => route.fulfill({json: {results: [
+    {canonicalPlayerId: 2, name: "Bob", tournaments: 4},
+    {canonicalPlayerId: 3, name: "Bob", tournaments: 1},
+  ]}}));
+  await page.route("**/api/matchup-events?*", route => route.fulfill({json: {events: []}}));
+  await page.goto(serverURL + "/ranking");
+  const filters = page.getByRole("button", {name: "Filters", exact: true});
+  const h2h = page.getByRole("button", {name: "Head to head"});
+  await filters.click();
+  await page.locator("#public-ranking-filters [name=startDate]").fill("2026-02-01");
+  await page.getByRole("button", {name: "Apply filters"}).click();
+  await expect(filters).toBeFocused();
+  await filters.click();
+  await h2h.click();
+  await expect(page.locator("#filters")).toBeHidden();
+  const player = page.locator("[name=playerSearch]");
+  const opponent = page.locator("[name=opponentSearch]");
+  await player.focus();
+  await player.press("ArrowDown");
+  await player.press("Enter");
+  await expect(player).toHaveValue("Alice");
+  await opponent.fill("Bob");
+  await page.getByRole("option", {name: /Bob.*ID 3/}).click();
+  const request = page.waitForRequest("**/api/matchup-events?*");
+  await page.getByRole("button", {name: "Compare", exact: true}).click();
+  const params = new URL((await request).url()).searchParams;
+  expect(params.get("startDate")).toBe("2026-02-01");
+  expect(params.get("playerId")).toBe("1");
+  expect(params.get("opponentId")).toBe("3");
+  await expect(page.locator(".matchup-picker-result")).toContainText("Alice and Bob");
+  await player.focus();
+  await player.press("Escape");
+  await expect(player).toHaveAttribute("aria-expanded", "false");
+  await player.press("Escape");
+  await expect(h2h).toBeFocused();
+  await expect(page.locator("#h2h")).toBeHidden();
+  await page.locator(".player-toggle").press("Enter");
+  await expect(page.locator(".ranking-detail-row")).toBeVisible();
+});
+
+test("attendance keeps a compact rank column on both league layouts", async ({page}) => {
+  await page.route("**/api/saved-rankings?*", route => route.fulfill({json: {savedRankings: []}}));
+  await page.route("**/api/rankings?*", route => route.fulfill({json: {
+    status: "ready", system: "colley", minTournaments: 3, totalPlayers: 0,
+    startDate: "2026-01-01", endDate: "2026-06-30", players: [],
+  }}));
+  await page.route("**/api/attendance?*", route => route.fulfill({json: {
+    totalPlayers: 1, players: [{name: "A long player tag", events: 12, points: 16, series: 3}],
+  }}));
+  for (const league of ["comelee", "comeleeammy"]) {
+    await page.goto(serverURL + "/ranking?league=" + league);
+    await page.getByRole("button", {name: "Attendance", exact: true}).click();
+    await expect(page.locator("#public-attendance-rows")).toContainText("A long player tag");
+    for (const width of [320, 768, 1200]) {
+      await page.setViewportSize({width, height: 760});
+      const table = page.locator("#public-attendance-table .table-wrap");
+      expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await table.locator("th").first().evaluate(el => el.offsetWidth)).toBeLessThanOrEqual(48);
+    }
+  }
+});
+
 test("public ranking page shows the default ranking without admin controls", async ({ page }) => {
   let liveRankingRequests = 0;
   await page.route("**/api/saved-rankings?*", async (route) => {
