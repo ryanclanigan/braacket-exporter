@@ -160,6 +160,9 @@ func (s *DiscoveryService) fetchListingPage(pageURL string) (string, int, error)
 		return "", resp.StatusCode, err
 	}
 	body := string(bodyBytes)
+	if resp.StatusCode == http.StatusForbidden {
+		return body, resp.StatusCode, fmt.Errorf("Braacket refused access to the league listing (HTTP 403)")
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return body, resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

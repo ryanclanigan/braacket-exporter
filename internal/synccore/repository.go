@@ -123,6 +123,9 @@ func Open(dbPath string, leagueSlug string) (*Repository, error) {
 	if err != nil {
 		return nil, err
 	}
+	if leagueSlug == "" {
+		leagueSlug = "comelee"
+	}
 	return &Repository{db: db, leagueSlug: leagueSlug}, nil
 }
 
@@ -132,7 +135,7 @@ func (r *Repository) Close() error {
 
 func (r *Repository) CreateRun(mode string) (int, error) {
 	result, err := r.db.Exec(
-		`INSERT INTO sync_runs (mode, status, started_at) VALUES (?, 'running', ?)`,
+		`INSERT INTO sync_runs (league_slug,mode, status, started_at) VALUES (?,?, 'running', ?)`, r.leagueSlug,
 		mode,
 		nowISO(),
 	)
@@ -187,9 +190,9 @@ func (r *Repository) ListRecentRuns(limit int) ([]SyncRunSummary, error) {
       failed_count,
       skipped_count,
       COALESCE(summary, '')
-     FROM sync_runs
+     FROM sync_runs WHERE league_slug=?
      ORDER BY id DESC
-     LIMIT ?`,
+     LIMIT ?`, r.leagueSlug,
 		limit,
 	)
 	if err != nil {
@@ -222,9 +225,9 @@ func (r *Repository) ListRecentRuns(limit int) ([]SyncRunSummary, error) {
 func (r *Repository) ListQueueStateCounts() ([]QueueStateCount, error) {
 	rows, err := r.db.Query(
 		`SELECT queue_state, COUNT(*)
-     FROM tournaments
+     FROM tournaments WHERE league_slug=?
      GROUP BY queue_state
-     ORDER BY queue_state`,
+     ORDER BY queue_state`, r.leagueSlug,
 	)
 	if err != nil {
 		return nil, err
@@ -270,7 +273,7 @@ func (r *Repository) ListTournamentSummaries(queueState string, search string, l
       (SELECT COUNT(*) FROM tournament_players tp WHERE tp.tournament_id = t.id) AS player_count,
       (SELECT COUNT(*) FROM matches m WHERE m.tournament_id = t.id) AS match_count
      FROM tournaments t
-     WHERE (? = '' OR t.queue_state = ?)
+     WHERE t.league_slug=? AND (? = '' OR t.queue_state = ?)
        AND (
          ? = '%'
          OR t.braacket_id LIKE ?
@@ -291,7 +294,7 @@ func (r *Repository) ListTournamentSummaries(queueState string, search string, l
        t.id DESC
      LIMIT ?`
 	rows, err := r.db.Query(
-		query,
+		query, r.leagueSlug,
 		queueState,
 		queueState,
 		searchPattern,
@@ -474,8 +477,8 @@ func (r *Repository) GetSourcePageDetail(sourcePageID int) (*SourcePageDetail, e
       COALESCE(error_message, ''),
       COALESCE(html, '')
      FROM source_pages
-     WHERE id = ?`,
-		sourcePageID,
+     WHERE id = ? AND run_id IN (SELECT id FROM sync_runs WHERE league_slug=?)`,
+		sourcePageID, r.leagueSlug,
 	)
 
 	var item SourcePageDetail
@@ -499,12 +502,12 @@ func (r *Repository) GetSourcePageDetail(sourcePageID int) (*SourcePageDetail, e
 }
 
 func (r *Repository) GetTournamentByID(id int) (*TournamentRecord, error) {
-	row := r.db.QueryRow(`SELECT id, braacket_id, url, name, date_text, tournament_date, queue_state, retry_count, next_retry_at FROM tournaments WHERE id = ?`, id)
+	row := r.db.QueryRow(`SELECT id, braacket_id, url, name, date_text, tournament_date, queue_state, retry_count, next_retry_at FROM tournaments WHERE id = ? AND league_slug=?`, id, r.leagueSlug)
 	return scanTournament(row)
 }
 
 func (r *Repository) GetTournamentByBraacketID(braacketID string) (*TournamentRecord, error) {
-	row := r.db.QueryRow(`SELECT id, braacket_id, url, name, date_text, tournament_date, queue_state, retry_count, next_retry_at FROM tournaments WHERE braacket_id = ?`, braacketID)
+	row := r.db.QueryRow(`SELECT id, braacket_id, url, name, date_text, tournament_date, queue_state, retry_count, next_retry_at FROM tournaments WHERE braacket_id = ? AND league_slug=?`, braacketID, r.leagueSlug)
 	return scanTournament(row)
 }
 
@@ -602,10 +605,10 @@ func (r *Repository) ParryEventBracketImportEnabled(eventID, selector string) (b
 func (r *Repository) ListPendingTournamentIDs(now string) ([]int, error) {
 	rows, err := r.db.Query(
 		`SELECT id FROM tournaments
-     WHERE queue_state IN ('queued', 'discovered', 'failed_retryable')
+     WHERE league_slug=? AND queue_state IN ('queued', 'discovered', 'failed_retryable')
        AND (next_retry_at IS NULL OR next_retry_at <= ?)
      ORDER BY last_imported_at IS NOT NULL, last_seen_at, id`,
-		now,
+		r.leagueSlug, now,
 	)
 	if err != nil {
 		return nil, err

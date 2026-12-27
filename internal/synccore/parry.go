@@ -12,12 +12,19 @@ import (
 // that we need to import completed bracket results.  Keeping this independent
 // from Parry's private gRPC API means manual imports require no API key.
 type ParryEvent struct {
-	Name           string       `json:"name"`
-	Slug           string       `json:"slug"`
-	StartDate      ParryTime    `json:"startDate"`
-	TournamentName string       `json:"-"`
-	TournamentDate string       `json:"-"`
-	PhasesList     []ParryPhase `json:"phasesList"`
+	ID          string `json:"id"`
+	EntrantSize int    `json:"entrantSize"`
+	Game        struct {
+		Name string `json:"name"`
+	} `json:"game"`
+	Siblings       []parryBreadcrumbPath `json:"-"`
+	Name           string                `json:"name"`
+	State          int                   `json:"state"`
+	Slug           string                `json:"slug"`
+	StartDate      ParryTime             `json:"startDate"`
+	TournamentName string                `json:"-"`
+	TournamentDate string                `json:"-"`
+	PhasesList     []ParryPhase          `json:"phasesList"`
 }
 
 type ParryTime struct {
@@ -25,10 +32,12 @@ type ParryTime struct {
 }
 
 type parryBreadcrumbHierarchy struct {
+	Siblings  []parryBreadcrumbPath `json:"siblingPathsList"`
 	PathsList []parryBreadcrumbPath `json:"pathsList"`
 }
 
 type parryBreadcrumbPath struct {
+	Slug      string    `json:"slug"`
 	Type      int       `json:"type"`
 	Name      string    `json:"name"`
 	StartTime ParryTime `json:"startTime"`
@@ -41,6 +50,7 @@ type ParryPhase struct {
 }
 
 type ParryBracket struct {
+	State       int          `json:"state"`
 	ID          string       `json:"id"`
 	Name        string       `json:"name"`
 	Slug        string       `json:"slug"`
@@ -131,6 +141,7 @@ func ParseParryEventPage(html string) (ParryEvent, error) {
 			BreadcrumbHierarchy parryBreadcrumbHierarchy `json:"breadcrumbHierarchy"`
 		}
 		if json.Unmarshal(encoded, &candidate) == nil && len(candidate.Event.PhasesList) > 0 {
+			candidate.Event.Siblings = candidate.BreadcrumbHierarchy.Siblings
 			candidate.Event.TournamentName = candidate.Event.Name
 			dateSeconds := candidate.Event.StartDate.Seconds
 			for _, path := range candidate.BreadcrumbHierarchy.PathsList {

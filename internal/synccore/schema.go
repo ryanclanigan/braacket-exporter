@@ -7,6 +7,11 @@ import (
 
 func ApplySchema(repo *Repository) error {
 	_, err := repo.db.Exec(`
+CREATE TABLE IF NOT EXISTS league_settings (
+  league_slug TEXT PRIMARY KEY,
+  show_attendance_points INTEGER NOT NULL CHECK(show_attendance_points IN (0,1))
+);
+
 CREATE TABLE IF NOT EXISTS sync_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   mode TEXT NOT NULL,
@@ -55,6 +60,17 @@ CREATE TABLE IF NOT EXISTS parry_event_bracket_preferences (
   import_enabled INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL,
   PRIMARY KEY(event_id, selector)
+);
+
+CREATE TABLE IF NOT EXISTS parry_series_tracking (
+  league_slug TEXT NOT NULL,
+  prefix TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  seed_tournament TEXT NOT NULL DEFAULT '',
+  seed_event TEXT NOT NULL DEFAULT '',
+  search_name TEXT NOT NULL DEFAULT '',
+  seed_date TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(league_slug, prefix)
 );
 
 CREATE TABLE IF NOT EXISTS tournament_import_attempts (
@@ -166,6 +182,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS player_identity_aliases_type_value_unique
 `)
 	if err != nil {
 		return err
+	}
+	var hasLeague bool
+	if err := repo.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('sync_runs') WHERE name='league_slug')").Scan(&hasLeague); err != nil {
+		return err
+	}
+	if !hasLeague {
+		if _, err := repo.db.Exec("ALTER TABLE sync_runs ADD COLUMN league_slug TEXT NOT NULL DEFAULT 'comelee'"); err != nil {
+			return err
+		}
 	}
 	for _, index := range []struct {
 		name    string

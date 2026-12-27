@@ -227,6 +227,10 @@ func (s *Service) syncParryEventPerBracket(eventURL string, force bool, selector
 // SyncParryEventSelected stores every selected phase in one event-level tournament.
 // Historical per-bracket Parry records are intentionally not migrated.
 func (s *Service) SyncParryEventSelected(eventURL string, force bool, selectors []string) error {
+	return s.syncParryEventSelected(eventURL, force, selectors, nil)
+}
+
+func (s *Service) syncParryEventSelected(eventURL string, force bool, selectors []string, seriesPreferences map[string]bool) error {
 	_, _, rootURL, err := ParseParryEventURL(eventURL)
 	if err != nil {
 		return err
@@ -244,7 +248,52 @@ func (s *Service) SyncParryEventSelected(eventURL string, force bool, selectors 
 	if err != nil {
 		return fail(err)
 	}
+	if seriesPreferences != nil {
+		if event.State != parryCompleted {
+			return fail(fmt.Errorf("Parry event is still incomplete"))
+		}
+		switch s.repo.leagueSlug {
+		case amateurLeague:
+			selectors, err = amateurSelectors(event, seriesPreferences)
+			if err == nil {
+				duplicate, checkErr := s.repo.hasBraacketAmateurEdition(event)
+				if checkErr != nil {
+					return fail(checkErr)
+				}
+				if duplicate {
+					err = errAlreadyOnBraacket
+				}
+			}
+			if errors.Is(err, errNoAmateur) || errors.Is(err, errAlreadyOnBraacket) {
+				if finishErr := s.repo.FinishRun(runID, "succeeded", err.Error()); finishErr != nil {
+					return finishErr
+				}
+				return errNoAmateur
+			}
+		case "comelee":
+			var main []ParryPhase
+			for _, phase := range event.PhasesList {
+				if !amateurName(phase.Name) && !amateurName(event.Name) {
+					main = append(main, phase)
+				}
+			}
+			// Keep all phases on the event for saving explicit exclusions.
+			filtered := event
+			filtered.PhasesList = main
+			selectors, err = parrySeriesSelectors(filtered, seriesPreferences)
+		default:
+			selectors, err = parrySeriesSelectors(event, seriesPreferences)
+		}
+		if err != nil {
+			return fail(err)
+		}
+	}
 	eventID := "parry:" + strings.ReplaceAll(strings.TrimPrefix(rootURL, "https://"), "/", ":")
+	// Preferences and tournament keys are globally unique, even when two leagues
+	// select different brackets from the same event.
+	if s.repo.leagueSlug == "comeleeammy" {
+		eventID += ":comeleeammy"
+	}
 	chosen := map[string]bool{}
 	for _, selector := range selectors {
 		chosen[strings.TrimSpace(selector)] = true
@@ -321,6 +370,9 @@ func (s *Service) SyncParryEventSelected(eventURL string, force bool, selectors 
 	}
 	parsed.Players = dedupePlayers(parsed.Players)
 	parsed.Matches = dedupeMatches(parsed.Matches)
+	if (seriesPreferences != nil || s.repo.leagueSlug == "comeleeammy") && len(parsed.Matches) == 0 {
+		return s.finishParryAttempt(runID, tournament, attemptID, 1+selectedCount, pages, statuses, fmt.Errorf("Parry event has no completed playable matches"))
+	}
 	if event.TournamentDate != "" {
 		parsed.DateText = stringPointer(event.TournamentDate)
 		parsed.TournamentDate = stringPointer(event.TournamentDate)

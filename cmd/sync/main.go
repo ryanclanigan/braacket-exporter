@@ -16,6 +16,8 @@ import (
 const usageText = `Usage:
   go run cmd/sync/main.go discover [--league <slug>]
   go run cmd/sync/main.go run [--league <slug>]
+  go run cmd/sync/main.go parry-missing YYYY-MM-DD [--league <slug>]
+  go run cmd/sync/main.go parry-series [--league <slug>]
   go run cmd/sync/main.go parry-preview <parry-event-url> [--league <slug>]
   go run cmd/sync/main.go event <braacket-id-or-url|parry-event-url> [--league <slug>] [--force] [--parry-bracket <phase-slug/bracket-slug> ...]
   go run cmd/sync/main.go reset-event <braacket-id-or-url> [--league <slug>]
@@ -96,6 +98,20 @@ func main() {
 			log.Fatal(err)
 		}
 		fmt.Printf("Imported %s\n", config.target)
+	case "parry-missing":
+		urls, err := service.MissingParryEvents(config.target)
+		for _, url := range urls {
+			fmt.Println(url)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+	case "parry-series":
+		imported, err := service.SyncParrySeries()
+		if err != nil {
+			log.Fatalf("Imported %d Parry event(s): %v", imported, err)
+		}
+		fmt.Printf("Imported %d Parry event(s)\n", imported)
 	case "parry-preview":
 		brackets, err := service.PreviewParryEvent(config.target)
 		if err != nil {
@@ -174,7 +190,7 @@ func parseArgs(args []string) (cliConfig, error) {
 	}
 
 	command := args[0]
-	if command != "discover" && command != "run" && command != "event" && command != "parry-preview" && command != "reset-event" {
+	if command != "discover" && command != "run" && command != "event" && command != "parry-preview" && command != "parry-missing" && command != "parry-series" && command != "reset-event" {
 		return cliConfig{}, fmt.Errorf(usageText)
 	}
 
