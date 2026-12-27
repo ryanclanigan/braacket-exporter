@@ -69,7 +69,7 @@ func publicRead(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/ranking", "/ranking.html", "/ranking/", "/league.js", "/app.css", "/matchup-picker.js", "/doubles.js", "/assets/tourknee-mark.svg",
+	case "/ranking", "/ranking.html", "/ranking/", "/league.js", "/app.css", "/ranking.css", "/matchup-picker.js", "/doubles.js", "/assets/tourknee-mark.svg",
 		"/api/health", "/api/attendance", "/api/player-events", "/api/matchup-events", "/api/ranking-players", "/api/rankings", "/api/doubles-rankings", "/api/saved-rankings":
 		return true
 	}

@@ -69,6 +69,9 @@ func TestAdminBoundary(t *testing.T) {
 	if w := send("GET", "/ranking", "", "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "ranking-format") {
 		t.Fatal("public ranking unavailable")
 	}
+	if w := send("GET", "/ranking.css", "", "", nil); w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") {
+		t.Fatal("public ranking stylesheet unavailable")
+	}
 	if w := send("POST", "/login", site, "username=owner&password=bad", nil); w.Code != 401 {
 		t.Fatal("bad password accepted")
 	}
