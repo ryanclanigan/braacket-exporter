@@ -849,7 +849,7 @@ func (r *Repository) RewriteTournamentData(tournamentID int, attemptID int, pars
 	playerIDByBraacketID := map[string]int{}
 	playerIDByName := map[string]int{}
 	for _, player := range parsed.Players {
-		canonicalPlayerID, err := r.resolveCanonicalPlayerIDTx(tx, player)
+		canonicalPlayerID, err := r.resolveCanonicalPlayerIDTx(tx, parsed.BraacketID, player)
 		if err != nil {
 			return err
 		}
@@ -936,7 +936,17 @@ func (r *Repository) GetDependentCounts(tournamentID int) (int, int, error) {
 	return playerCount, matchCount, nil
 }
 
-func (r *Repository) resolveCanonicalPlayerIDTx(tx *sql.Tx, player ParsedTournamentPlayer) (int, error) {
+func (r *Repository) resolveCanonicalPlayerIDTx(tx *sql.Tx, eventID string, player ParsedTournamentPlayer) (int, error) {
+	// A reviewed entrant can be an exception to a shared league account.
+	// Keep the historical tag on the entry without renaming the current player.
+	if eventID != "" && player.BraacketPlayerID != nil && *player.BraacketPlayerID != "" {
+		key := url.PathEscape(eventID) + "/" + url.PathEscape(*player.BraacketPlayerID)
+		if id, err := r.getCanonicalPlayerIDFromAliasTx(tx, "event_entrant", key); err != nil {
+			return 0, err
+		} else if id != nil {
+			return *id, nil
+		}
+	}
 	if player.BraacketLeaguePlayerID != nil {
 		if id, err := r.getCanonicalPlayerIDFromAliasTx(tx, "league_id", *player.BraacketLeaguePlayerID); err != nil {
 			return 0, err

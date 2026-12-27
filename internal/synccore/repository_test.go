@@ -52,7 +52,7 @@ func TestResolveCanonicalPlayerMatchesUnambiguousParryName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := repo.resolveCanonicalPlayerIDTx(tx, ParsedTournamentPlayer{Name: "Dial M", BraacketLeaguePlayerID: stringPointer("parry:user-1")})
+	id, err := repo.resolveCanonicalPlayerIDTx(tx, "event", ParsedTournamentPlayer{Name: "Dial M", BraacketLeaguePlayerID: stringPointer("parry:user-1")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +174,32 @@ func mustExec(t *testing.T, repo *Repository, query string) {
 	t.Helper()
 	if _, err := repo.db.Exec(query); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReviewedEntrantOverridesSharedLeagueIDOnlyForOneEvent(t *testing.T) {
+	repo := openDiscoveryTestRepository(t)
+	defer repo.Close()
+	mustExec(t, repo, `INSERT INTO players(id,canonical_name,name,first_seen_at,last_seen_at) VALUES(1,'name:cheunk','Cheunk','now','now'),(2,'name:okayp.','OkayP.','now','now');
+ INSERT INTO player_identity_aliases(alias_type,alias_value,canonical_player_id,created_at) VALUES('league_id','shared',2,'now'),('event_entrant','weekly/entrant',1,'now')`)
+	tx, err := repo.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, tc := range []struct {
+		event, entrant, name string
+		want                 int
+	}{
+		{"weekly", "entrant", "Okay", 1}, {"weekly", "other", "OkayP.", 2}, {"different", "entrant", "OkayP.", 2},
+	} {
+		id, err := repo.resolveCanonicalPlayerIDTx(tx, tc.event, ParsedTournamentPlayer{Name: tc.name, BraacketPlayerID: stringPointer(tc.entrant), BraacketLeaguePlayerID: stringPointer("shared")})
+		if err != nil || id != tc.want {
+			t.Fatalf("%+v: got %d, %v", tc, id, err)
+		}
+	}
+	var name string
+	if err := tx.QueryRow("SELECT name FROM players WHERE id=1").Scan(&name); err != nil || name != "Cheunk" {
+		t.Fatalf("name %q, %v", name, err)
 	}
 }
