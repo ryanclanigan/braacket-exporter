@@ -154,6 +154,5 @@ entrant.onchange = () => {
 save.onclick = () => run("Saving…", async () => {
   renderHistory(await request("api/oor", "POST", { token: eventData.token, entrant: entrant.value }));
   confirmation.hidden = true;
-  preview.reset();
-  return "Attendance saved. Public attendance updates on reload.";
+  return "Attendance saved. Choose another local player to reuse this event.";
 });

@@ -888,6 +888,7 @@ test("OOR preview requires confirmation and public sets open from either table",
   await panel.getByText("Save attendance for Bob").click();
   await expect(panel.locator("#oor-history")).toContainText("Away Open");
   expect(saved).toBeTruthy();
+  await expect(panel.getByLabel("Parry or start.gg singles event")).toHaveValue(event.url);
 
   await page.route("**/api/saved-rankings?*", r => r.fulfill({json:{savedRankings:[]}}));
   await page.route("**/api/rankings?*", r => r.fulfill({json:{
