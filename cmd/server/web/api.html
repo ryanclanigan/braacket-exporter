@@ -42,6 +42,7 @@
       <nav aria-label="Example request">
         <label>Example<br><select id="example">
           <option value="rankings?limit=10">Singles top 10</option>
+          <option value="rankings?system=trueskill&amp;limit=10">TrueSkill singles top 10</option>
           <option value="rankings?view=skill&amp;limit=10">Doubles team skill</option>
           <option value="rankings?view=partnership&amp;limit=10">Doubles partnerships</option>
           <option value="rankings?view=individual&amp;limit=10">Doubles players</option>
@@ -66,6 +67,7 @@
     <p>Pass <code>league=comelee</code> (default) or <code>league=comeleeammy</code>. Doubles is available for CO Melee only.</p>
     <details open>
       <summary><code>/rankings</code> Published standings</summary>
+      <p>Use <code>system=colley</code> (default) or <code>system=trueskill</code> for any view.</p>
       <p>Use <code>view=singles</code> (default), <code>skill</code>, <code>partnership</code> or <code>individual</code>. Each row has a rank, one or two players, a score, wins, losses and an event count. Players may appear on multiple teams.</p>
       <p>The snapshot gives the ranking period, system, event minimum and generation time. Its ID can stay the same after a refresh. No unpublished or historical snapshots are available through this endpoint.</p>
     </details>

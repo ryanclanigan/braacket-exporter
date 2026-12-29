@@ -17,6 +17,7 @@ The API supports public GET and HEAD requests without a key. Browser clients can
 ```sh
 base=http://127.0.0.1:8080/api/v1
 curl -fsS "$base/rankings?view=skill&limit=10"
+curl -fsS "$base/rankings?view=individual&system=trueskill&limit=10"
 curl -fsS "$base/players?search=Dial"
 curl -fsS "$base/events?format=singles&league=comeleeammy&limit=5"
 ```
@@ -148,6 +149,10 @@ go run ./cmd/sync event https://parry.gg/my-tournament/my-melee-singles \
 Selected brackets are combined into a single tournament record. The importer stores the selection in SQLite and uses it on subsequent imports unless you supply a new selection. Historical per-bracket records remain in their original format. See the [Parry migration follow-up](PARRY_MULTIPHASE_FOLLOWUP.md).
 
 Set `TOURKNEE_NIGHTLY_PARRY=1` on the server to check imported Parry series at 11:55 p.m. Mountain Time. The job imports missing completed events from known organizers and follows the event slugs and bracket preferences in the league’s import history. The Sync Admin panel lists the tracked prefixes. For CO Melee, the series check also imports completed Melee doubles by team size across those editions. It links members using Parry account IDs and preserves reviewed links. Run the same check on demand with `go run ./cmd/sync parry-series --league comelee`.
+
+Every saved ranking captures Colley and TrueSkill using the same dates, event filter and attendance minimum. The public standings and API default to Colley. Choose TrueSkill on the standings page or add `system=trueskill` to any rankings view. Team skill combines doubles player estimates, while partnership rates each pair independently. TrueSkill displays conservative scores (mean minus three standard deviations).
+
+At startup the server fills missing variants from current imported results for the saved period through the original capture date. Later corrections to older events can affect a backfilled variant. The original snapshot and its publication timestamps stay intact. New captures and refreshes save the variants together.
 
 In Saved Rankings, enable **Auto-refresh after nightly Parry sync** on the default snapshot to recalculate it after each successful scheduled check, even if no events were added. CO Melee captures singles and all three doubles boards together using the saved dates, filters and shared attendance minimum. Manual imports leave snapshots unchanged. Changing or clearing the default turns auto-refresh off.
 
