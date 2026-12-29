@@ -28,7 +28,9 @@ type v1Standing struct {
 }
 
 type publishedData struct {
-	Players []struct {
+	Variants    map[string]*publishedData
+	GeneratedAt string
+	Players     []struct {
 		ID                              *int64 `json:"canonicalPlayerId"`
 		Name                            string
 		Rank, Wins, Losses, Tournaments int
@@ -62,6 +64,10 @@ func (r *v1Request) standings(view string) (map[string]any, error) {
 	default:
 		return nil, v1Bad("view must be singles, skill, partnership or individual.")
 	}
+	want := firstNonEmpty(r.query.Get("system"), "colley")
+	if want != "colley" && want != "trueskill" {
+		return nil, v1Bad("system must be colley or trueskill.")
+	}
 	var raw []byte
 	var name, system, start, end, generated, filter string
 	var minimum, id int
@@ -78,6 +84,15 @@ func (r *v1Request) standings(view string) (map[string]any, error) {
 	if err = json.Unmarshal(raw, &data); err != nil {
 		return nil, err
 	}
+	if want != system {
+		variant := data.Variants[want]
+		if variant == nil {
+			return nil, v1Missing("No published ranking for this system.")
+		}
+		data = *variant
+		generated = data.GeneratedAt
+		system = want
+	}
 	rows := []v1Standing{}
 	if view == "singles" {
 		for _, p := range data.Players {
@@ -85,7 +100,7 @@ func (r *v1Request) standings(view string) (map[string]any, error) {
 		}
 	} else {
 		board := data.Doubles
-		if r.league != "comelee" || board == nil || board.System != "colley" {
+		if r.league != "comelee" || board == nil || board.System != want {
 			return nil, v1Missing("No published doubles ranking for this league.")
 		}
 		system = board.System

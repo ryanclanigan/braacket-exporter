@@ -22,6 +22,7 @@ type Query struct {
 }
 
 type Snapshot struct {
+	Variants              map[string]*Snapshot     `json:"variants,omitempty"`
 	Doubles               json.RawMessage          `json:"doubles,omitempty"`
 	DoublesMinTournaments int                      `json:"doublesMinTournaments,omitempty"`
 	System                string                   `json:"system"`
@@ -395,4 +396,16 @@ func (s *Service) GetDefault() (Entry, error) {
 		return Entry{}, err
 	}
 	return s.Get(id)
+}
+
+// AddVariants preserves the original capture and its publication timestamps.
+// A concurrent refresh must never be overwritten by a historical backfill.
+func (s *Service) AddVariants(entry Entry) error {
+	raw, err := json.Marshal(entry.Snapshot.Variants)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE saved_rankings SET snapshot_json=json_set(snapshot_json,'$.variants',json(?))
+ WHERE id=? AND league_slug=? AND saved_at=? AND generated_at=?`, string(raw), entry.ID, s.league, entry.SavedAt, entry.Snapshot.GeneratedAt)
+	return err
 }

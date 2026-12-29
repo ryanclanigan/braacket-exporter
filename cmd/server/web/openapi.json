@@ -25,6 +25,7 @@
         "summary":"Current published standings ordered by rank",
         "parameters":[
           {"$ref":"#/components/parameters/League"},{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Offset"},
+          {"in":"query","name":"system","schema":{"type":"string","default":"colley","enum":["colley","trueskill"]}},
           {"in":"query","name":"view","schema":{"type":"string","default":"singles","enum":["singles","skill","partnership","individual"]},"description":"The last three views are doubles only. Teams may share players."}
         ],
         "responses":{

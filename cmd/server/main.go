@@ -290,6 +290,9 @@ func main() {
 			}
 			saved.Close()
 		}
+		if err := server.backfillRankingVariants(); err != nil {
+			log.Printf("Backfill ranking variants (%s): %v", slug, err)
+		}
 		handlers[slug] = server.routes()
 		if server.nightlyParry {
 			nightly = append(nightly, server)
@@ -992,8 +995,21 @@ func (a *app) handleSavedRankingByID(w http.ResponseWriter, r *http.Request) {
 			a.writeSavedRankingError(w, savedrankings.ErrNotFound)
 			return
 		}
-		snapshot := a.savedSnapshotResponse(entry)
 		params := r.URL.Query()
+		system := params.Get("system")
+		if system == "" && guestRead(r) && entry.Snapshot.Variants["colley"] != nil {
+			system = "colley"
+		}
+		if system != "" && system != entry.Query.System {
+			variant := entry.Snapshot.Variants[system]
+			if variant == nil {
+				writeError(w, 404, errors.New("Ranking system unavailable for this snapshot."))
+				return
+			}
+			entry.Snapshot = *variant
+			entry.Query.System = system
+		}
+		snapshot := a.savedSnapshotResponse(entry)
 		if params.Has("limit") || params.Has("offset") {
 			snapshot.Limit = defaultLimit(params.Get("limit"))
 			snapshot.Offset = defaultOffset(params.Get("offset"))
@@ -1609,11 +1625,88 @@ func (a *app) computeSavedRankingSnapshot(query rankingQuery) (savedrankings.Sna
 }
 
 func (a *app) computeSavedRankingSnapshotLocked(query rankingQuery) (savedrankings.Snapshot, error) {
+	primary, err := a.captureSystem(query)
+	if err != nil {
+		return savedrankings.Snapshot{}, err
+	}
+	_, err = a.fillRankingVariants(query, &primary)
+	return primary, err
+}
+
+// Store the selected admin system at the root for compatibility with Elo saves.
+func (a *app) fillRankingVariants(query rankingQuery, primary *savedrankings.Snapshot) (bool, error) {
+	changed := false
+	for _, system := range []string{"colley", "trueskill"} {
+		if system == primary.System || primary.Variants[system] != nil {
+			continue
+		}
+		query.System = system
+		variant, err := a.captureSystem(query)
+		if err != nil {
+			return false, err
+		}
+		if len(primary.Doubles) > 0 && len(variant.Doubles) == 0 {
+			return false, fmt.Errorf("doubles unavailable for %s", system)
+		}
+		if primary.Variants == nil {
+			primary.Variants = map[string]*savedrankings.Snapshot{}
+		}
+		primary.Variants[system] = &variant
+		changed = true
+	}
+	return changed, nil
+}
+
+func (a *app) backfillRankingVariants() error {
+	service, err := openSavedRankingService(a.dbPath, a.league())
+	if err != nil {
+		return err
+	}
+	defer service.Close()
+	items, err := service.List()
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		entry, err := service.Get(item.ID)
+		if err != nil {
+			return err
+		}
+		query := snapshotQuery(entry)
+		// A season may still have been in progress when its original board froze.
+		// Preserve its displayed period but exclude events after the capture date.
+		if captured, parseErr := time.Parse(time.RFC3339, item.GeneratedAt); parseErr == nil {
+			cutoff := captured.UTC().Format(time.DateOnly)
+			if cutoff >= query.StartDate && cutoff < query.EndDate {
+				query.EndDate = cutoff
+			}
+		}
+		changed, err := a.fillRankingVariants(query, &entry.Snapshot)
+		if err != nil {
+			return fmt.Errorf("snapshot %d: %w", item.ID, err)
+		}
+		if changed {
+			for _, variant := range entry.Snapshot.Variants {
+				variant.EndDate = entry.Query.EndDate
+			}
+			if err = service.AddVariants(entry); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (a *app) captureSystem(query rankingQuery) (savedrankings.Snapshot, error) {
 	minimum := query.MinTournaments
 	if a.league() != "comelee" {
 		minimum = 0
 	}
-	board, err := a.doublesForPeriod(context.Background(), query.StartDate, query.EndDate, query.TournamentNameLike, minimum)
+	doublesSystem := "colley"
+	if query.System == "trueskill" {
+		doublesSystem = "trueskill"
+	}
+	board, err := a.doublesForPeriod(context.Background(), query.StartDate, query.EndDate, query.TournamentNameLike, minimum, doublesSystem)
 	if err != nil {
 		return savedrankings.Snapshot{}, err
 	}

@@ -21,7 +21,7 @@ var publicV1 = map[string]struct {
 	load   func(*v1Request) (any, error)
 }{
 	v1ExportPath:       {},
-	"/api/v1/rankings": {"view", v1Rankings},
+	"/api/v1/rankings": {"view system", v1Rankings},
 	"/api/v1/events":   {"format startDate endDate", v1Events},
 	"/api/v1/players":  {"search", v1Players},
 	"/api/v1/sets":     {"eventId", v1Sets},

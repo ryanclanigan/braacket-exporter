@@ -73,7 +73,12 @@ func (a *app) handleDoubles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, errors.New("Check the date range and minimum events."))
 		return
 	}
-	board, err := a.doublesForPeriod(r.Context(), start, end, strings.TrimSpace(q.Get("tournamentNameLike")), minEvents)
+	system := firstNonEmpty(q.Get("system"), "colley")
+	if system != "colley" && system != "trueskill" {
+		writeError(w, 400, errors.New("Choose Colley or TrueSkill."))
+		return
+	}
+	board, err := a.doublesForPeriod(r.Context(), start, end, strings.TrimSpace(q.Get("tournamentNameLike")), minEvents, system)
 	if err != nil {
 		writeError(w, 500, err)
 		return
@@ -86,7 +91,7 @@ func (a *app) handleDoubles(w http.ResponseWriter, r *http.Request) {
 }
 
 // Older installations and the amateur league may only have singles data.
-func (a *app) doublesForPeriod(ctx context.Context, start, end, filter string, minimum int) (*doublesBoard, error) {
+func (a *app) doublesForPeriod(ctx context.Context, start, end, filter string, minimum int, system string) (*doublesBoard, error) {
 	if a.league() != "comelee" {
 		return nil, nil
 	}
@@ -104,7 +109,7 @@ func (a *app) doublesForPeriod(ctx context.Context, start, end, filter string, m
 	if err = tx.QueryRow("select exists(select 1 from sqlite_master where name='doubles_resolved_members')").Scan(&available); err != nil || !available {
 		return nil, err
 	}
-	board, err := computeDoubles(tx, start, end, filter, minimum)
+	board, err := computeDoubles(tx, start, end, filter, minimum, system)
 	return &board, err
 }
 
@@ -197,8 +202,8 @@ func ratedDoublesGames(tx *sql.Tx, start, end, filter string) ([]doublesGame, ma
 	return qualified, names, nil
 }
 
-func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doublesBoard, error) {
-	board := doublesBoard{System: "colley", MinActiveTeams: minActiveTeams, Individuals: []*doublesIndividual{}, Teams: []*doublesTeam{}}
+func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int, system string) (doublesBoard, error) {
+	board := doublesBoard{System: system, MinActiveTeams: minActiveTeams, Individuals: []*doublesIndividual{}, Teams: []*doublesTeam{}}
 	played, names, err := ratedDoublesGames(tx, start, end, filter)
 	if err != nil {
 		return board, err
@@ -259,7 +264,9 @@ func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doubl
 		team.Players = doublesPair{individuals[ids[0]].Name, individuals[ids[1]].Name}
 		board.Teams = append(board.Teams, team)
 	}
-	if err := addDoublesColley(&board, results); err != nil {
+	if system == "trueskill" {
+		addDoublesTrueSkill(&board, results)
+	} else if err := addDoublesColley(&board, results); err != nil {
 		return board, err
 	}
 	sort.Slice(board.Individuals, func(i, j int) bool {

@@ -194,8 +194,15 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 	if initial.System != "colley" || len(initial.Individuals) != 4 || initial.Events != 2 || len(initial.Teams) != 2 || initial.Teams[0].Wins != 2 || initial.Teams[0].Partnership == 0 || initial.Teams[0].Skill == 0 {
 		t.Fatalf("wrong capture %+v", initial)
 	}
+	trueBoard := request("GET", "/1?system=trueskill&limit=1", "", 200)
+	if trueBoard.System != "trueskill" || trueBoard.Events != initial.Events || trueBoard.Sets != initial.Sets || len(trueBoard.Teams) != 2 || len(trueBoard.Individuals) != 4 || trueBoard.Teams[0].Skill == initial.Teams[0].Skill || trueBoard.Teams[0].Partnership == initial.Teams[0].Partnership || trueBoard.Individuals[0].Skill == initial.Individuals[0].Skill {
+		t.Fatal(trueBoard)
+	}
 	setupSQLiteFixture(t, path, "delete from doubles_sets where event_id='y';")
 	a.invalidateImportedRankings(1)
+	if got := request("GET", "/1?system=trueskill", "", 200); !reflect.DeepEqual(trueBoard, got) {
+		t.Fatal("TrueSkill snapshot changed without a refresh")
+	}
 	if got := request("GET", "/1?limit=1", "", 200); !reflect.DeepEqual(initial, got) {
 		t.Fatal("live changes leaked into frozen rankings")
 	}
@@ -224,6 +231,9 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 	}
 	if got := request("GET", "/1", "", 200); got.Events != 1 || len(got.Teams) != 0 {
 		t.Fatal("nightly refresh lost saved filters or threshold")
+	}
+	if got := request("GET", "/1?system=trueskill", "", 200); got.System != "trueskill" || got.Events != 1 || len(got.Teams) != 0 {
+		t.Fatal("nightly TrueSkill refresh lost saved filters", got)
 	}
 	if got := request("POST", "/1/refresh", "", 200); got.Events != 1 || len(got.Teams) != 0 {
 		t.Fatalf("unexpected refresh %+v", got)
