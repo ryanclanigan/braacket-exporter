@@ -154,7 +154,9 @@ Every saved ranking captures Colley and TrueSkill using the same dates, event fi
 
 At startup the server fills missing variants from current imported results for the saved period through the original capture date. Later corrections to older events can affect a backfilled variant. The original snapshot and its publication timestamps stay intact. New captures and refreshes save the variants together.
 
-In Saved Rankings, enable **Auto-refresh after nightly Parry sync** on the default snapshot to recalculate it after each successful scheduled check, even if no events were added. CO Melee captures singles and all three doubles boards together using the saved dates, filters and shared attendance minimum. Manual imports leave snapshots unchanged. Changing or clearing the default turns auto-refresh off.
+After both nightly Parry passes finish, the server refreshes every saved snapshot whose league, date range and tournament filter match a newly imported event. This includes amateur and non-default rankings. Each snapshot refreshes once per batch, even when several events match. Successful imports count even if another series fails. A failed refresh preserves the previous snapshot and stays queued for retry. The admin Parry series sync also refreshes matching snapshots for its league. Standalone event imports and the standalone CLI leave snapshots unchanged.
+
+In Saved Rankings, **Refresh nightly even without matching imports** additionally recalculates the default snapshot after a successful scheduled check with no matching events. Changing or clearing the default turns off this extra check.
 
 ### Player identities and regions
 
@@ -180,7 +182,7 @@ go run ./cmd/regions players --region "<region-slug>"
 | --- | --- |
 | Rankings | `GET /api/rankings` accepts `system`, `startDate`, `endDate`, `minTournaments`, `tournamentNameLike`, `limit`, `offset`, and `includeRecords`. |
 | Players and results | `GET /api/players?search=<name>&limit=<n>`, `GET /api/player-events?playerId=<id>`, `GET /api/matchup-events?playerId=<id>&opponentId=<id>`, and `GET /api/attendance`. Event, matchup, and attendance queries accept the ranking date and tournament-name filters. |
-| Snapshots | `GET` and `POST /api/saved-rankings`. Use `GET` or `DELETE /api/saved-rankings/{id}` for a snapshot, `POST` or `DELETE /api/saved-rankings/{id}/default` to set or clear the default, and `POST /api/saved-rankings/{id}/refresh` to recompute it. Set nightly refresh with `POST /api/saved-rankings/{id}/auto-refresh` and `{"enabled":true}` or `{"enabled":false}` on the default. |
+| Snapshots | `GET` and `POST /api/saved-rankings`. Use `GET` or `DELETE /api/saved-rankings/{id}` for a snapshot, `POST` or `DELETE /api/saved-rankings/{id}/default` to set or clear the default, and `POST /api/saved-rankings/{id}/refresh` to recompute it. Set the extra nightly check with `POST /api/saved-rankings/{id}/auto-refresh` and `{"enabled":true}` or `{"enabled":false}` on the default. |
 | Diagnostics and import controls | `GET /api/health`, `GET /api/overview`, and `GET /api/sync/{summary,runs,tournaments,tournament,source-page}`. Import actions use `POST /api/sync/{discover,run,discover-run,requeue,reset,import}`. |
 | Regions and reconciliation | `GET /api/regions`, `POST /api/regions/{assign,unassign,delete}`, `GET /api/reconcile/report`, and `POST /api/reconcile/{fix-mixed-name-only,fix-multiple-league-ids}`. |
 
