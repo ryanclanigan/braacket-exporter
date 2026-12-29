@@ -20,7 +20,8 @@ async function loadDoublesRankings(summary, getJSON) {
   }
   setMinimumDate();
   fields.startDate.addEventListener("input", setMinimumDate);
-  let board;
+  let board, period;
+  const pager = document.querySelector("#doubles-pages");
   const unique = document.querySelector("#unique-teams");
   const search = document.querySelector("#find-doubles");
   unique.checked = query.get("unique") === "1";
@@ -45,6 +46,7 @@ async function loadDoublesRankings(summary, getJSON) {
     if (board.minActiveTeams) {
       explanation.textContent += " Standard doubles only · " + board.minActiveTeams + "+ teams with a completed non-DQ set.";
     }
+    pager.hidden = true;
     rows.replaceChildren();
     if (individual && !board.individuals) {
       table.hidden = true;
@@ -74,19 +76,53 @@ async function loadDoublesRankings(summary, getJSON) {
     }
     const ordered = ranked(individual ? "skill" : model);
     const term = search.value.toLowerCase().trim();
-    for (const [index, entry] of ordered.entries()) {
-      const name = individual ? entry.name : entry.players.join(" / ");
-      if (!name.toLowerCase().includes(term)) continue;
-      const row = rows.insertRow();
-      const percentage = (100 * entry.wins / (entry.wins + entry.losses)).toFixed(1) + "%";
-      for (const value of [index + 1, name, entry[individual ? "skill" : model].toFixed(4),
-        entry.wins + "–" + entry.losses, entry.events, percentage]) {
-        row.insertCell().textContent = value;
+    const matches = ordered.map((entry, index) => ({
+      entry, rank: index + 1, name: individual ? entry.name : entry.players.join(" / ")
+    })).filter(item => item.name.toLowerCase().includes(term));
+    const ranks = new Map();
+    if (!individual) ordered.forEach((team, i) => ranks.set(pairKey(team.ids), i + 1));
+    doublesPages(pager, matches, pageSize, (items, changed) => {
+      rows.replaceChildren();
+      for (const {entry, name, rank} of items) {
+        const row = rows.insertRow();
+        row.className = "doubles-entry";
+        const percentage = (100 * entry.wins / (entry.wins + entry.losses)).toFixed(1) + "%";
+        for (const value of [rank, name, entry[individual ? "skill" : model].toFixed(4),
+          entry.wins + "–" + entry.losses, entry.events, percentage]) {
+          row.insertCell().textContent = value;
+        }
+        row.cells[3].dataset.percentage = percentage;
+        const ids = individual ? [entry.id] : entry.ids;
+        if (!ids?.length || !ids.every(Boolean)) continue;
+        const toggle = document.createElement("button");
+        toggle.className = "player-toggle";
+        toggle.type = "button";
+        toggle.textContent = name;
+        toggle.setAttribute("aria-expanded", "false");
+        row.cells[1].replaceChildren(toggle);
+        let detail;
+        row.onclick = () => {
+          if (!detail) {
+            detail = document.createElement("tr");
+            detail.className = "ranking-detail-row";
+            detail.id = "doubles-detail-" + rank;
+            toggle.setAttribute("aria-controls", detail.id);
+            row.after(detail);
+            const cell = detail.insertCell();
+            cell.colSpan = 6;
+            const params = new URLSearchParams({...period, playerId: ids[0]});
+            if (!individual) params.set("partnerId", ids[1]);
+            loadDoublesHistory(cell, getJSON, params, entry, ranks);
+          } else {
+            detail.hidden = !detail.hidden;
+          }
+          toggle.setAttribute("aria-expanded", String(!detail.hidden));
+        };
       }
-      row.cells[3].dataset.percentage = percentage;
-    }
+      if (changed) rows.querySelector(".player-toggle")?.focus();
+    });
     const total = individual ? board.individuals.length : board.teams.length;
-    const count = rows.rows.length;
+    const count = matches.length;
     const label = individual ? "players" : "teams";
     summary.textContent = (count === total ? count : count + " of " + total) + " " + label +
       " · " + board.events + " events · " + board.sets.toLocaleString() + " sets";
@@ -148,9 +184,132 @@ async function loadDoublesRankings(summary, getJSON) {
     const params = new URLSearchParams(new FormData(form));
     board = await getJSON("api/doubles-rankings?" + params);
   }
+  period = {startDate: fields.startDate.value, endDate: fields.endDate.value,
+    tournamentNameLike: fields.tournamentNameLike.value};
   document.querySelector("#doubles-period").textContent =
     fields.startDate.value + " – " + fields.endDate.value + " · " + fields.minTournaments.value + "+ events" +
     (fields.tournamentNameLike.value ? " · " + fields.tournamentNameLike.value : "") +
     (source.textContent.startsWith("Live") ? " · Live" : " · Snapshot");
   selectModel(fields.model.value);
+}
+
+function pairKey(ids) {
+  return JSON.stringify([...ids].sort());
+}
+
+function doublesPages(nav, items, size, render) {
+  nav.hidden = items.length <= size;
+  if (nav.hidden) {
+    render(items, false);
+    return;
+  }
+  nav.innerHTML = '<button type="button" class="button-secondary">Previous</button><span aria-live="polite"></span><button type="button" class="button-secondary">Next</button>';
+  const [prev, label, next] = nav.children;
+  let offset = 0;
+  function show(delta) {
+    offset += delta;
+    prev.disabled = offset === 0;
+    next.disabled = offset + size >= items.length;
+    label.textContent = (offset + 1) + "–" + Math.min(offset + size, items.length) + " of " + items.length;
+    render(items.slice(offset, offset + size), delta !== 0);
+  }
+  prev.onclick = () => show(-size);
+  next.onclick = () => show(size);
+  show(0);
+}
+
+async function loadDoublesHistory(cell, getJSON, params, entry, ranks) {
+  cell.setAttribute("aria-busy", "true");
+  cell.innerHTML = '<p class="muted" role="status">Loading doubles results…</p>';
+  try {
+    const {events} = await getJSON("api/doubles-history?" + params);
+    if (!events.length) {
+      cell.innerHTML = '<p class="muted">No matching sets in the current results for this period.</p>';
+      return;
+    }
+    renderDoublesHistory(cell, events.reverse(), entry, ranks, !params.has("partnerId"));
+  } catch (_) {
+    cell.innerHTML = '<p role="alert">Could not load doubles results. <button type="button" class="button-secondary">Retry</button></p>';
+    cell.querySelector("button").onclick = () => loadDoublesHistory(cell, getJSON, params, entry, ranks);
+  } finally {
+    cell.setAttribute("aria-busy", "false");
+  }
+}
+
+function renderDoublesHistory(cell, events, entry, ranks, individual) {
+  const opponents = new Map();
+  let wins = 0, losses = 0;
+  for (const event of events) {
+    for (const set of event.sets) {
+      const key = pairKey(set.opponentIds);
+      if (!opponents.has(key)) opponents.set(key, {
+        opponent: set.opponents.join(" / "), opponentRank: ranks.get(key),
+        wins: 0, losses: 0, results: []
+      });
+      const record = opponents.get(key);
+      if (set.won) {
+        record.wins++;
+        wins++;
+      } else {
+        record.losses++;
+        losses++;
+      }
+      let group = record.results.at(-1);
+      if (group?.event !== event || group.partner !== set.partner) {
+        group = {event, partner: set.partner, scores: []};
+        record.results.push(group);
+      }
+      group.scores.push(Number.isInteger(set.score) && Number.isInteger(set.against)
+        ? set.score + "–" + set.against : (set.won ? "Win" : "Loss") + " (score unavailable)");
+    }
+  }
+  const records = [...opponents.values()].sort((a, b) =>
+    (a.opponentRank ?? Infinity) - (b.opponentRank ?? Infinity) ||
+    (b.wins + b.losses) - (a.wins + a.losses) || a.opponent.localeCompare(b.opponent));
+  const changed = wins !== entry.wins || losses !== entry.losses || events.length !== entry.events;
+  cell.innerHTML = `
+    ${changed ? '<p class="muted">Current results differ from the displayed ranking. Details use the latest imports for this period.</p>' : ""}
+    <div class="record-split">
+      <section class="doubles-opponents" aria-label="Opposing teams">
+        <div></div><nav class="ranking-pagination" aria-label="Opponent pages"></nav>
+      </section>
+      <section class="ranking-events-panel" aria-label="Doubles events">
+        <div class="ranking-h2h-heading"><strong>Events</strong><span class="muted">${events.length} in this period</span></div>
+        <ul class="ranking-events-list"></ul>
+        <nav class="ranking-pagination" aria-label="Event pages"></nav>
+      </section>
+    </div>`;
+  const panel = cell.querySelector(".doubles-opponents");
+  panel.classList.toggle("no-team-rank", individual);
+  doublesPages(panel.querySelector("nav"), records, 8, items => {
+    panel.firstElementChild.innerHTML = renderH2H(items, records.length);
+    panel.querySelectorAll(".ranking-matchup-toggle").forEach((button, index) => {
+      const detail = button.nextElementSibling;
+      button.onclick = () => {
+        detail.hidden = !detail.hidden;
+        button.setAttribute("aria-expanded", String(!detail.hidden));
+        if (detail.hidden || detail.childElementCount) return;
+        detail.innerHTML = '<ul class="ranking-events-list"></ul><nav class="ranking-pagination" aria-label="Set pages"></nav>';
+        doublesPages(detail.querySelector("nav"), items[index].results, 5, results => {
+          detail.querySelector("ul").innerHTML = results.map(({event, partner, scores}) =>
+            doublesEventRow(event, individual ? partner : "", scores)).join("");
+        });
+      };
+    });
+  });
+  const list = cell.querySelector(".ranking-events-panel ul");
+  doublesPages(list.nextElementSibling, events, 6, items => {
+    list.innerHTML = items.map(event => {
+      const won = event.sets.filter(set => set.won).length;
+      const partners = individual ? [...new Set(event.sets.map(set => set.partner))].join(", ") : "";
+      return doublesEventRow(event, partners, [won + "–" + (event.sets.length - won) + " sets"]);
+    }).join("");
+  });
+}
+
+function doublesEventRow(event, partner, scores) {
+  return `<li><time>${escapeHTML(event.date)}</time>
+    <span class="ranking-event-name">${bracketLink(event, event.name)}
+      ${partner ? '<small>With ' + escapeHTML(partner) + '</small>' : ""}
+    </span><span>${scores.map(score => `<strong class="ranking-matchup-set-score">${escapeHTML(score)}</strong>`).join("")}</span></li>`;
 }

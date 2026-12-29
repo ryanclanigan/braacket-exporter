@@ -738,3 +738,70 @@ test("rankings UI saves, opens, refreshes, and deletes shared snapshots", async 
   await expect(page.locator("#saved-ranking-feedback")).toContainText("Deleted saved snapshot Dial Snapshot.");
   await expect(page.locator("#saved-ranking-list")).not.toContainText("Dial Snapshot");
 });
+
+test("doubles details page teams, opponents, tournaments and scores independently", async ({page}) => {
+  const teams = Array.from({length: 51}, (_, i) => ({
+    ids: ["a", "b" + i], players: ["Alice", "Bob " + i], wins: 14, losses: 0,
+    skill: 100 - i, partnership: 100 - i, events: 14
+  }));
+  await page.route("**/api/saved-rankings/42?*", route => route.fulfill({json: {snapshot: {
+    savedRankingName: "H1", startDate: "2026-01-01", endDate: "2026-06-30",
+    minTournaments: 3, tournamentNameLike: "Monthly",
+    doubles: {system: "colley", events: 14, sets: 14, teams,
+      individuals: [{id: "a", name: "Alice", wins: 14, losses: 0, events: 14, skill: 1}]}
+  }}}));
+  const queries: URLSearchParams[] = [];
+  await page.route("**/api/doubles-history?*", route => {
+    queries.push(new URL(route.request().url()).searchParams);
+    const events = Array.from({length: 14}, (_, index) => {
+      const i = Math.max(0, index - 5);
+      return {name: "Monthly " + index, date: "2026-01-01", url: "https://example.org/" + index,
+        sets: [{opponentIds: ["x", "y" + i], opponents: ["Another Player", "Opponent " + i],
+          partner: "Bob 0", won: true, score: 3, against: 1}]};
+    });
+    return route.fulfill({json: {events}});
+  });
+  await page.goto(serverURL + "/ranking?format=doubles&snapshot=42");
+  const entries = page.locator("#doubles-rows .doubles-entry");
+  await expect(entries).toHaveCount(50);
+  await page.locator("#doubles-pages").getByText("Next").click();
+  await expect(entries).toHaveCount(1);
+  await expect(entries.first()).toContainText("Bob 50");
+  await page.locator("#doubles-pages").getByText("Previous").click();
+  expect(queries).toHaveLength(0);
+  const toggle = entries.first().getByRole("button");
+  await toggle.press("Enter");
+  const detail = page.locator("#doubles-rows .ranking-detail-row");
+  const opponents = detail.locator(".ranking-matchup-toggle");
+  await expect(opponents).toHaveCount(8);
+  expect(queries[0].get("partnerId")).toBe("b0");
+  expect(queries[0].get("tournamentNameLike")).toBe("Monthly");
+  expect(queries[0].get("endDate")).toBe("2026-06-30");
+  await opponents.first().click();
+  const sets = detail.locator(".ranking-matchup-events").first();
+  await expect(sets).toContainText("3–1");
+  await sets.getByText("Next").click();
+  await expect(sets.locator("li")).toHaveCount(1);
+  await detail.getByRole("navigation", {name:"Opponent pages"}).getByText("Next").click();
+  await expect(opponents).toHaveCount(1);
+  const events = detail.locator(".ranking-events-panel");
+  await expect(events.locator("a").first()).toHaveAttribute("href","https://example.org/13");
+  await events.getByText("Next").click();
+  await expect(events.locator("a").first()).toHaveText("Monthly 7");
+  await toggle.click();
+  await expect(detail).toBeHidden();
+  await page.locator("[data-model=partnership]").click();
+  await entries.first().locator("td").first().click();
+  await expect(opponents).toHaveCount(8);
+  expect(queries[1].get("partnerId")).toBe("b0");
+  await page.setViewportSize({width: 360, height: 760});
+  await page.locator("[data-model=individual]").click();
+  await toggle.click();
+  await expect(events).toContainText("With Bob 0");
+  expect(queries[2].has("partnerId")).toBe(false);
+  await opponents.first().click();
+  await expect(sets).toContainText("With Bob 0");
+  expect(await page.locator("#doubles-table").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await toggle.click();
+  await expect(detail).toBeHidden();
+});

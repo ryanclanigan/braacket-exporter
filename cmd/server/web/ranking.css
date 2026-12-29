@@ -906,3 +906,75 @@ summary:hover,
   color: var(--accent);
   text-underline-offset: 3px;
 }
+
+#doubles-rows .doubles-entry {
+  cursor: pointer;
+}
+#doubles-rows .doubles-entry:is(:hover, :focus-within) .player-toggle {
+  text-decoration: underline;
+  background: none;
+}
+#doubles-table .ranking-detail-row > td {
+  text-align: left;
+  white-space: normal;
+  font-weight: normal;
+  color: var(--ink);
+}
+#doubles-table .ranking-detail-row > td > p {
+  padding: 0 16px;
+}
+#doubles-table .ranking-detail-row[hidden] {
+  display: none;
+}
+#doubles-table .ranking-pagination {
+  font-size: 13px;
+  gap: 6px;
+  margin-top: 8px;
+}
+#doubles-table .ranking-pagination button {
+  font-size: inherit;
+  padding: 6px 10px;
+}
+.doubles-opponents {
+  min-width: 0;
+}
+.doubles-opponents.no-team-rank .ranking-h2h-rank {
+  display: none;
+}
+.doubles-opponents.no-team-rank .ranking-matchup-toggle {
+  grid-template-columns: minmax(0, 1fr) auto 55px 16px;
+}
+#doubles-rows .ranking-event-name small {
+  display: block;
+  color: var(--ink-soft);
+}
+@media (max-width: 540px) {
+  #doubles-table .ranking-detail-row:not([hidden]) {
+    display: block;
+    padding: 0;
+  }
+  .doubles-opponents.no-team-rank .ranking-matchup-toggle {
+    grid-template-columns: minmax(0, 1fr) auto 16px;
+  }
+  .doubles-opponents .ranking-h2h-summary {
+    display: none;
+  }
+  .doubles-opponents:not(.no-team-rank) .ranking-matchup-toggle {
+    grid-template-columns: 36px minmax(0, 1fr) auto 16px;
+  }
+}
+.doubles-opponents .ranking-h2h-opponent {
+  max-width: none;
+}
+.doubles-opponents .ranking-h2h-opponent strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#doubles-table :is(.ranking-h2h-list, .ranking-events-list) {
+  max-height: none;
+  overflow: visible;
+}
+#doubles-view .ranking-pagination button:disabled {
+  opacity: .5;
+  cursor: default;
+}

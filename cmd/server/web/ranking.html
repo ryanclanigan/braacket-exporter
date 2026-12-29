@@ -76,6 +76,7 @@
               <tbody id="doubles-rows"></tbody>
             </table>
           </div>
+          <nav class="ranking-pagination" id="doubles-pages" aria-label="Doubles rankings" hidden></nav>
         </section>
       </div>
 
@@ -205,7 +206,7 @@
       const attendanceRows = document.querySelector("#public-attendance-rows");
       const attendanceSort = document.querySelector("#ranking-attendance-sort");
       const defaultRankingButton = document.querySelector("#ranking-default");
-      const pagination = document.querySelector(".ranking-pagination");
+      const pagination = document.querySelector("#singles-view .ranking-pagination");
       const previous = document.querySelector("#ranking-prev");
       const next = document.querySelector("#ranking-next");
       const pageLabel = document.querySelector("#ranking-page");
@@ -271,14 +272,14 @@
           : interpolateColor("FCE4DF", "F6B6B1", margin);
       }
 
-      function renderH2H(records) {
+      function renderH2H(records, total = records?.length) {
         const opponents = Array.isArray(records) ? records : [];
         if (!opponents.length) {
           return `<div class="ranking-h2h-panel"><div class="muted">No head-to-head records are available for this player.</div></div>`;
         }
         return `
           <div class="ranking-h2h-panel">
-            <div class="ranking-h2h-heading"><strong>Head to head</strong><span class="muted">${opponents.length} opponent${opponents.length === 1 ? "" : "s"}</span></div>
+            <div class="ranking-h2h-heading"><strong>Head to head</strong><span class="muted">${total} opponent${total === 1 ? "" : "s"}</span></div>
             <div class="ranking-h2h-list">
               ${opponents.map((record) => `
                 <div class="ranking-matchup">
