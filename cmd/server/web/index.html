@@ -939,7 +939,9 @@
                     </div>
                     <div class="stack-actions">
                       ${doublesSnapshotLink(item)}
-                      <button class="button-secondary" type="button" data-saved-open="${item.id}">Open</button>
+                      <button class="button-secondary" type="button" data-saved-open="${item.id}">Open Colley</button>
+                      <button class="button-secondary" type="button" data-saved-variant="${item.id}" data-system="trueskill">Open TrueSkill</button>
+                      ${item.system === "elo" ? `<button class="button-secondary" type="button" data-saved-variant="${item.id}" data-system="elo">Open Elo</button>` : ""}
                       <button class="button-secondary" type="button" data-saved-default="${item.id}" data-saved-is-default="${item.isDefault ? "true" : "false"}">
                         ${item.isDefault ? "Clear Default" : "Make Default"}
                       </button>
@@ -1315,8 +1317,8 @@
         return data;
       }
 
-      async function openSavedRanking(id) {
-        const response = await leagueFetch(apiPath(`saved-rankings/${id}`));
+      async function openSavedRanking(id, system = "colley") {
+        const response = await leagueFetch(apiPath(`saved-rankings/${id}?system=${system}`));
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "Failed to open saved ranking");
@@ -1801,12 +1803,12 @@
       });
 
       savedRankingList.addEventListener("click", (event) => {
-        const openButton = event.target.closest("button[data-saved-open]");
+        const openButton = event.target.closest("button[data-saved-open], button[data-saved-variant]");
         if (openButton) {
-          const id = Number(openButton.dataset.savedOpen);
+          const id = Number(openButton.dataset.savedOpen || openButton.dataset.savedVariant);
           if (id) {
             savedRankingFeedback.textContent = `Opening saved snapshot #${id}...`;
-            void openSavedRanking(id)
+            void openSavedRanking(id, openButton.dataset.system)
               .then(() => {
                 savedRankingFeedback.textContent = `Opened saved snapshot #${id}.`;
               })

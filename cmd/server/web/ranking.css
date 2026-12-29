@@ -978,3 +978,38 @@ summary:hover,
   opacity: .5;
   cursor: default;
 }
+
+.ranking-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  margin: 12px 0 6px;
+}
+.ranking-overview #ranking-summary {
+  margin: 0;
+}
+#rating-system:not([hidden]) {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid #a4b8a7;
+  border-radius: 7px;
+}
+#rating-system button {
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 7px 14px;
+  color: #36564b;
+  font-size: 14px;
+  font-weight: 600;
+}
+#rating-system button[aria-pressed="true"] {
+  background: #075b4c;
+  color: #fffdf4;
+}
+#rating-system button:focus-visible {
+  outline: 2px solid #075b4c;
+  outline-offset: 2px;
+}

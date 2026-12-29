@@ -1,4 +1,4 @@
-async function loadDoublesRankings(summary, getJSON) {
+async function loadDoublesRankings(summary, getJSON, initialSystem) {
   const form = document.querySelector("#doubles-filters");
   const fields = form.elements;
   const query = new URLSearchParams(location.search);
@@ -30,17 +30,22 @@ async function loadDoublesRankings(summary, getJSON) {
     partnership: "Colley rates each pair as one competitor using only their sets together.",
     individual: "Modified Colley accounts for teammates and opponents across doubles sets. Singles results have no effect."
   };
+  const trueSkillHelp = {
+    skill: "Team skill combines both players’ doubles TrueSkill estimates and discounts uncertainty.",
+    partnership: "TrueSkill rates each pair using only sets they played together.",
+    individual: "TrueSkill estimates each player’s doubles skill across partners. Singles results have no effect."
+  };
   function selectModel(model) {
     const individual = model === "individual";
     fields.model.value = model;
     unique.parentElement.hidden = individual;
     document.querySelector("#participant-label").textContent = individual ? "Player" : "Team";
     document.querySelector("#minimum-label").textContent = individual ? "Min. events per player" : "Min. events together";
-    const resetParams = new URLSearchParams({league: activeLeague, format: "doubles", model});
+    const resetParams = new URLSearchParams({league: activeLeague, format: "doubles", model, system: fields.system.value});
     if (unique.checked) resetParams.set("unique", "1");
     reset.search = resetParams;
     buttons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.model === model)));
-    explanation.textContent = help[model] + (!individual && unique.checked
+    explanation.textContent = (fields.system.value === "trueskill" ? trueSkillHelp : help)[model] + (!individual && unique.checked
       ? " Starting at #1, teams with either player already listed are skipped." : "");
     if (!board) return;
     if (board.minActiveTeams) {
@@ -156,41 +161,48 @@ async function loadDoublesRankings(summary, getJSON) {
     id = published?.id;
     if (published) fields.minTournaments.value = published.minTournaments || 3;
   }
-  if (!custom && id) {
-    if (!/^\d+$/.test(id)) throw new Error("Invalid snapshot ID.");
-    const { snapshot } = await getJSON("api/saved-rankings/" + id + "?limit=1&includeRecords=false");
-    if (snapshot.doubles) {
-      board = snapshot.doubles;
-      fields.startDate.value = snapshot.startDate;
-      fields.endDate.value = snapshot.endDate;
-      // Frozen snapshots can predate the shared minimum.
-      fields.minTournaments.value = snapshot.doublesMinTournaments || snapshot.minTournaments;
-      fields.tournamentNameLike.value = snapshot.tournamentNameLike || "";
-      setMinimumDate();
-      source.textContent = (snapshotId ? "Saved" : "Published") + " snapshot · " + snapshot.savedRankingName +
-        " · " + new Date(snapshot.savedAt).toLocaleDateString() + ". Apply filters to see live results.";
-    } else if (snapshotId) {
-      throw new Error("This snapshot contains singles only.");
-    } else {
-      source.textContent = "Live doubles · The published snapshot contains singles only.";
+  const liveParams = new URLSearchParams(new FormData(form));
+  async function loadSystem(system) {
+    const label = system === "trueskill" ? "TrueSkill" : "Colley";
+    let next, description = "Live doubles";
+    const params = new URLSearchParams(liveParams);
+    params.set("system", system);
+    if (!custom && id) {
+      if (!/^\d+$/.test(id)) throw new Error("Invalid snapshot ID.");
+      const { snapshot } = await getJSON("api/saved-rankings/" + id + "?limit=1&includeRecords=false&system=" + system);
+      params.set("startDate", snapshot.startDate);
+      params.set("endDate", snapshot.endDate);
+      params.set("minTournaments", snapshot.doublesMinTournaments || snapshot.minTournaments);
+      params.set("tournamentNameLike", snapshot.tournamentNameLike || "");
+      if (snapshot.doubles?.system === system) {
+        next = snapshot.doubles;
+        description = (snapshotId ? "Saved" : "Published") + " snapshot · " + snapshot.savedRankingName +
+          " · " + new Date(snapshot.generatedAt || snapshot.savedAt).toLocaleDateString() + ". Apply filters to see live results.";
+      } else if (snapshot.doubles) {
+        description = "Live " + label + " ratings for this period. The saved snapshot predates doubles " + label + ".";
+      } else if (snapshotId) {
+        throw new Error("This snapshot contains singles only.");
+      } else {
+        description = "Live doubles · The published snapshot contains singles only.";
+      }
     }
+    board = next || await getJSON("api/doubles-rankings?" + params);
+    for (const field of ["system", "startDate", "endDate", "minTournaments", "tournamentNameLike"]) {
+      fields[field].value = params.get(field) || "";
+    }
+    setMinimumDate();
+    source.textContent = description;
+    document.querySelector("#doubles-score").textContent = label;
+    period = {startDate: fields.startDate.value, endDate: fields.endDate.value,
+      tournamentNameLike: fields.tournamentNameLike.value};
+    document.querySelector("#doubles-period").textContent =
+      fields.startDate.value + " – " + fields.endDate.value + " · " + fields.minTournaments.value + "+ events" +
+      (fields.tournamentNameLike.value ? " · " + fields.tournamentNameLike.value : "") +
+      (next ? " · Snapshot" : " · Live");
+    selectModel(fields.model.value);
   }
-  if (board && board.system !== "colley") {
-    board = null;
-    source.textContent = "Live Colley ratings for this period. The saved snapshot predates doubles Colley.";
-  }
-  if (!board) {
-    if (!source.textContent) source.textContent = "Live doubles";
-    const params = new URLSearchParams(new FormData(form));
-    board = await getJSON("api/doubles-rankings?" + params);
-  }
-  period = {startDate: fields.startDate.value, endDate: fields.endDate.value,
-    tournamentNameLike: fields.tournamentNameLike.value};
-  document.querySelector("#doubles-period").textContent =
-    fields.startDate.value + " – " + fields.endDate.value + " · " + fields.minTournaments.value + "+ events" +
-    (fields.tournamentNameLike.value ? " · " + fields.tournamentNameLike.value : "") +
-    (source.textContent.startsWith("Live") ? " · Live" : " · Snapshot");
-  selectModel(fields.model.value);
+  await loadSystem(initialSystem);
+  return loadSystem;
 }
 
 function pairKey(ids) {

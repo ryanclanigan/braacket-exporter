@@ -33,7 +33,13 @@
           </select>
         </label>
       </header>
-      <p role="status" id="ranking-summary" class="muted">Loading rankings…</p>
+      <div class="ranking-overview">
+        <p role="status" id="ranking-summary" class="muted">Loading rankings…</p>
+        <div id="rating-system" role="group" aria-label="Rating system">
+          <button type="button" data-system="colley" aria-pressed="true" disabled>Colley</button>
+          <button type="button" data-system="trueskill" aria-pressed="false" disabled>TrueSkill</button>
+        </div>
+      </div>
 
       <div id="ranking-loading" class="ranking-loading" role="status">
         <span class="ranking-loading-spinner" aria-hidden="true"></span>
@@ -47,6 +53,7 @@
         <form id="doubles-filters" class="public-ranking-filters" method="get">
           <input type="hidden" name="league" value="comelee" />
           <input type="hidden" name="format" value="doubles" />
+          <input type="hidden" name="system" value="colley" />
           <input type="hidden" name="model" value="skill" />
           <label>Start date <input type="date" name="startDate" required /></label>
           <label>End date <input type="date" name="endDate" required /></label>
@@ -58,7 +65,7 @@
           </div>
         </form>
         </details>
-        <section class="public-ranking-card" aria-label="Doubles Colley rankings">
+        <section class="public-ranking-card" aria-label="Doubles rankings">
           <div class="board-toolbar">
           <nav class="ranking-tabs" aria-label="Doubles rating model">
             <button type="button" class="button-secondary" data-model="skill" aria-pressed="true">Team skill</button>
@@ -72,7 +79,7 @@
           <p id="doubles-message" role="status"></p>
           <div class="table-wrap" id="doubles-table" hidden>
             <table>
-              <thead><tr><th>Rank</th><th id="participant-label">Team</th><th>Colley</th><th>W–L</th><th>Events</th><th>Win %</th></tr></thead>
+              <thead><tr><th>Rank</th><th id="participant-label">Team</th><th id="doubles-score">Colley</th><th>W–L</th><th>Events</th><th>Win %</th></tr></thead>
               <tbody id="doubles-rows"></tbody>
             </table>
           </div>
@@ -480,6 +487,7 @@
 
       async function renderView() {
         if (!currentRanking) return;
+        systemToggle.hidden = activeView !== "rankings";
         rankingTable.hidden = activeView !== "rankings";
         attendanceTable.hidden = activeView !== "attendance";
         for (const button of viewButtons) {
@@ -505,7 +513,7 @@
               : `<tr><td colspan="${showPoints ? 5 : 4}" class="muted">No attendance in this period.</td></tr>`;
           } else {
             const data = offset === 0 ? currentRanking : currentRanking.savedRankingId
-              ? await savedRankingPage(currentRanking.savedRankingId, offset)
+              ? await savedRankingPage(currentRanking.savedRankingId, offset, currentRanking.system)
               : await liveRankingPage(currentRanking, offset);
             if (version !== viewRequest) return;
             const players = data.players || [];
@@ -538,20 +546,34 @@
         }
       }
 
-      async function savedRankingPage(id, offset = 0) {
-        const { snapshot } = await getRankingJSON(`api/saved-rankings/${id}?limit=${pageSize}&offset=${offset}`);
+      const systemToggle = document.querySelector("#rating-system");
+      const systems = [...systemToggle.querySelectorAll("button")];
+      let rankingSystem = new URLSearchParams(location.search).get("system") === "trueskill" ? "trueskill" : "colley";
+      function reflectSystem() {
+        for (const button of systems) button.setAttribute("aria-pressed", String(button.dataset.system === rankingSystem));
+        for (const link of document.querySelectorAll("#ranking-format a")) {
+          const url = new URL(link.href);
+          url.searchParams.set("system", rankingSystem);
+          link.href = url;
+        }
+      }
+      reflectSystem();
+
+      async function savedRankingPage(id, offset = 0, system = rankingSystem) {
+        const { snapshot } = await getRankingJSON(`api/saved-rankings/${id}?limit=${pageSize}&offset=${offset}&system=${system}`);
         return snapshot;
       }
 
-      async function loadRankings() {
+      async function loadRankings(system = rankingSystem) {
         const saved = await getRankingJSON("api/saved-rankings");
         const published = (saved.savedRankings || []).find((ranking) => ranking.isDefault);
-        if (published?.id) {
-          publishedRanking = await savedRankingPage(published.id);
-        } else {
-          publishedRanking = await getRankingJSON(`api/rankings?limit=${pageSize}&includeRecords=true`);
-        }
-        showPeriod(publishedRanking);
+        const base = published?.id
+          ? await savedRankingPage(published.id, 0, system)
+          : await getRankingJSON(`api/rankings?limit=${pageSize}&includeRecords=true&system=${system}`);
+        const selected = currentRanking && currentRanking.source === "live"
+          ? await liveRankingPage({ ...currentRanking, system }, 0) : base;
+        publishedRanking = base;
+        showPeriod(selected);
         await renderView();
       }
 
@@ -613,7 +635,35 @@
       document.querySelector(doublesMode ? "[data-format=doubles]" : "[data-format=singles]").setAttribute("aria-current", "page");
       document.querySelector("#singles-view").hidden = doublesMode;
       document.querySelector("#doubles-view").hidden = !doublesMode;
-      (doublesMode ? loadDoublesRankings(summary, getRankingJSON) : loadRankings()).catch((error) => {
+      (doublesMode ? loadDoublesRankings(summary, getRankingJSON, rankingSystem) : loadRankings()).then(switchDoubles => {
+        for (const button of systems) {
+          button.disabled = false;
+          button.onclick = async () => {
+            const system = button.dataset.system;
+            if (system === rankingSystem || periodLoading) return;
+            systems.forEach(item => item.disabled = true);
+            periodLoading = "Loading " + button.textContent + "…";
+            updateLoading();
+            try {
+              if (doublesMode) await switchDoubles(system);
+              else await loadRankings(system);
+              rankingSystem = system;
+              reflectSystem();
+              const url = new URL(location.href);
+              url.searchParams.set("system", system);
+              history.replaceState(null, "", url);
+            } catch (error) {
+              const target = doublesMode ? document.querySelector("#doubles-message") : errorBox;
+              target.hidden = false;
+              target.textContent = error.message;
+            } finally {
+              systems.forEach(item => item.disabled = false);
+              periodLoading = "";
+              updateLoading();
+            }
+          };
+        }
+      }).catch((error) => {
         if (doublesMode) {
           summary.textContent = "Doubles unavailable";
           document.querySelector("#doubles-message").textContent = error.message;

@@ -718,7 +718,10 @@ test("rankings UI saves, opens, refreshes, and deletes shared snapshots", async 
   await expect(page.locator("#saved-ranking-list")).toContainText("Default");
   await expect(page.locator("#saved-ranking-list")).toContainText("Clear Default");
 
+  await page.locator('button[data-saved-variant="1"][data-system="trueskill"]').click();
+  await expect(page.locator('#ranking-form select[name="system"]')).toHaveValue("trueskill");
   await page.locator('button[data-saved-open="1"]').click();
+  await expect(page.locator('#ranking-form select[name="system"]')).toHaveValue("colley");
   await expect(page.locator("#ranking-meta")).toContainText("Saved Snapshot:");
   await expect(page.locator("#ranking-meta")).toContainText("Dial Snapshot");
   await expect(page.locator("#ranking-rows")).toContainText("Dial M");
@@ -804,4 +807,44 @@ test("doubles details page teams, opponents, tournaments and scores independentl
   expect(await page.locator("#doubles-table").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await toggle.click();
   await expect(detail).toBeHidden();
+});
+
+test("rating toggle keeps saved periods, leagues and doubles model", async ({page}) => {
+  await page.route("**/api/saved-rankings?*", route => route.fulfill({json:{savedRankings:[{id:7,isDefault:true}]}}));
+  await page.route("**/api/saved-rankings/7?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const system = params.get("system");
+    const score = system === "trueskill" ? 17.5 : 0.6;
+    const team = {ids:["a","b"],players:["One","Two"],events:4,wins:6,losses:3,skill:score,partnership:score+1};
+    return route.fulfill({json:{snapshot:{system,source:"saved",savedRankingId:7,savedRankingName:"Spring",
+      startDate:"2026-01-01",endDate:"2026-06-30",minTournaments:3,
+      players:[{name:"One",rank:1,score,wins:6,losses:3,tournaments:4}],
+      doubles:{system,teams:[team],individuals:[{id:"a",name:"One",skill:score,wins:6,losses:3,events:4}],events:4,sets:9}}}});
+  });
+  const ts = page.locator("#rating-system [data-system=trueskill]");
+  const colley = page.locator("#rating-system [data-system=colley]");
+  for (const league of ["comelee","comeleeammy"]) {
+    await page.goto(serverURL + "/ranking?league=" + league);
+    await expect(page.locator("#ranking-rows")).toContainText("0.600");
+    await ts.click();
+    await expect(page.locator("#ranking-rows")).toContainText("17.500");
+    await expect(page.locator("#ranking-summary")).toContainText("Spring");
+    await expect(page).toHaveURL(/system=trueskill/);
+    await colley.click();
+    await expect(page.locator("#ranking-rows")).toContainText("0.600");
+  }
+  await page.setViewportSize({width:360,height:800});
+  await page.goto(serverURL + "/ranking?format=doubles&model=partnership&unique=1");
+  await page.locator("#find-doubles").fill("One");
+  await expect(page.locator("#doubles-rows")).toContainText("1.6000");
+  await ts.click();
+  await expect(page.locator("#doubles-rows")).toContainText("18.5000");
+  await expect(page.locator("#doubles-score")).toHaveText("TrueSkill");
+  await expect(page.locator("#find-doubles")).toHaveValue("One");
+  await expect(page.locator("#unique-teams")).toBeChecked();
+  await page.locator("[data-model=individual]").click();
+  await expect(page.locator("#doubles-rows")).toContainText("17.5000");
+  await colley.click();
+  await expect(page.locator("#doubles-rows")).toContainText("0.6000");
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
 });
