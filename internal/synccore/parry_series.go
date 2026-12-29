@@ -28,6 +28,13 @@ func parrySeriesKey(slug string) string {
 	return parrySlugEdition.ReplaceAllString(parrySlugSuffix.ReplaceAllString(slug, ""), "")
 }
 
+// SyncParrySeriesReporting scopes the callback to this run, including successful
+// imports in a batch where another event fails.
+func (s Service) SyncParrySeriesReporting(report func(date, name string, doubles bool)) (int, error) {
+	s.onSeriesImport = report
+	return s.SyncParrySeries()
+}
+
 // SyncParrySeries imports completed editions of the league’s tracked Parry events. A failed search or import is retried
 // on the next run while other series can still be processed.
 func (s *Service) SyncParrySeries() (int, error) {

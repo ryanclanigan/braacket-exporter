@@ -89,7 +89,16 @@ VALUES
 		t.Fatalf("unexpected discovery results %v, %v, fetches %d", missing, err, eventFetches)
 	}
 	for _, want := range []int{2, 0} {
-		got, err := service.SyncParrySeries()
+		var reported []bool
+		got, err := service.SyncParrySeriesReporting(func(date, name string, doubles bool) {
+			if date == "" || !strings.HasPrefix(name, "Rocky Weekly #") {
+				t.Errorf("missing import metadata: %q %q", date, name)
+			}
+			reported = append(reported, doubles)
+		})
+		if len(reported) != want || (want == 2 && reported[0] == reported[1]) {
+			t.Fatalf("reported events %v", reported)
+		}
 		if err != nil || got != want {
 			t.Fatalf("SyncParrySeries = %d, %v, want %d, nil", got, err, want)
 		}

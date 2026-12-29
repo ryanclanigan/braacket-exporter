@@ -124,7 +124,12 @@ func (s *Service) syncDoublesEvent(url, id string) (bool, error) {
 			brackets = append(brackets, b)
 		}
 	}
-	return s.repo.saveDoubles("parry:"+id, e.TournamentName+" - "+e.Name, date, url, brackets)
+	name := e.TournamentName + " - " + e.Name
+	added, err := s.repo.saveDoubles("parry:"+id, name, date, url, brackets)
+	if added && err == nil && s.onSeriesImport != nil {
+		s.onSeriesImport(date, name, true)
+	}
+	return added, err
 }
 
 func (r *Repository) saveDoubles(id, name, date, url string, brackets []ParryBracket) (bool, error) {

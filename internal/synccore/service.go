@@ -11,6 +11,7 @@ import (
 )
 
 type Service struct {
+	onSeriesImport       func(date, name string, doubles bool)
 	repo                 *Repository
 	discovery            *DiscoveryService
 	session              *BrowserSession
@@ -388,6 +389,9 @@ func (s *Service) syncParryEventSelected(eventURL string, force bool, selectors 
 	}
 	if err := s.repo.FinalizeAttempt(FinalizeAttemptParams{TournamentID: tournament.ID, AttemptID: attemptID, Status: "succeeded", RequestCount: 1 + selectedCount, PagesFetched: pages, HTTPStatuses: statuses}); err != nil {
 		return fail(err)
+	}
+	if s.onSeriesImport != nil && parsed.TournamentDate != nil {
+		s.onSeriesImport(*parsed.TournamentDate, name, false)
 	}
 	return s.repo.FinishRun(runID, "succeeded", fmt.Sprintf("Imported %d Parry bracket(s) into one tournament", selectedCount))
 }
