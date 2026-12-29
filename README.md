@@ -116,6 +116,10 @@ CO Melee doubles offers Team skill, Partnership and Players. A bracket needs at 
 
 The public page shows attendance points alongside ranking scores. Events with 8–31 entrants award one point, and events with 32 or more entrants award two points plus one for the winner. Events below eight entrants and appearances where the player was disqualified earn zero points. Each tournament series contributes up to eight points per player within the ranking period.
 
+In **Rankings → Out-of-region attendance**, find the existing local player and paste a completed Parry or start.gg Melee singles event URL. Check the bracket tag and played sets before saving. Use **Remove** beside an entry to undo it. Expand a public ranking row and choose **Events → Out of region → View matches** for the saved sets and original bracket. The Attendance table also links to these matches through the OOR count. Changes appear on reload without regenerating rankings.
+
+Each OOR event counts once toward attendance. Its one point becomes active when the player earns eight in-region points after series caps within the selected period and event filter. OOR events never affect ratings, ranking eligibility, or head-to-head records. Only the selected entrant’s results are saved.
+
 All three engines are also available through `cmd/rank`. Use `--export` to write a JSON player array with rating fields and per-opponent records, and `--tournament-name-like` to narrow the event set.
 
 ```bash
