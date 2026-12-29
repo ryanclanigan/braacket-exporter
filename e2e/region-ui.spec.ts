@@ -848,3 +848,70 @@ test("rating toggle keeps saved periods, leagues and doubles model", async ({pag
   await expect(page.locator("#doubles-rows")).toContainText("0.6000");
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("OOR preview requires confirmation and public sets open from either table", async ({ page }) => {
+  expect((await page.request.get(serverURL + "/api/oor?playerId=2")).status()).toBe(401);
+  await signIn(page);
+  const panel = page.locator("#oor-admin");
+  if (!await panel.isVisible()) await page.locator("#rankings [data-toggle-panel]").click();
+  await panel.locator("summary").click();
+  const local = panel.getByRole("combobox", {name:"Local player"});
+  await local.fill("ob");
+  await panel.getByRole("option", {name:/Bob · #2/}).click();
+  await expect(panel.locator("#oor-player")).toBeVisible();
+  const event = {name:"Away Open", date:"2026-02-05", url:"https://parry.gg/away/singles",
+    tag:"Away Bob", matches:[{opponent:"Opponent", won:true, score:"2–1", round:"Pools"}]};
+  let saved = false;
+  await page.route("**/api/oor?*", route => {
+    if (route.request().method() === "GET") return route.fulfill({json:[]});
+    const body = route.request().postDataJSON();
+    if (body.url) return route.fulfill({json:{...event,token:"token",entrants:{external:event,other:{...event,tag:"Someone Else"}}}});
+    saved = body.playerId === 2 && body.token === "token" && body.entrant === "external";
+    return route.fulfill({json:[event]});
+  });
+  await panel.getByLabel("Parry or start.gg singles event").fill(event.url);
+  await panel.getByText("Preview matches").click();
+  await expect(panel.getByText("Save attendance")).toBeDisabled();
+  const tag = panel.getByRole("combobox", {name:"Bracket entrant"});
+  await tag.fill("WAY b");
+  await expect(panel.getByRole("option")).toHaveCount(1);
+  await tag.press("ArrowDown");
+  await tag.press("Enter");
+  await expect(panel.locator("#oor-sets")).toContainText("2–1 vs Opponent");
+  await tag.fill("nobody");
+  await expect(panel.locator("#oor-sets")).toBeEmpty();
+  await expect(panel.getByText("Save attendance")).toBeDisabled();
+  await tag.fill("bob");
+  await panel.getByRole("option", {name:/Away Bob/}).click();
+  await expect(panel.locator("#oor-sets")).toContainText("2–1 vs Opponent");
+  expect(saved).toBeFalsy();
+  await panel.getByText("Save attendance for Bob").click();
+  await expect(panel.locator("#oor-history")).toContainText("Away Open");
+  expect(saved).toBeTruthy();
+
+  await page.route("**/api/saved-rankings?*", r => r.fulfill({json:{savedRankings:[]}}));
+  await page.route("**/api/rankings?*", r => r.fulfill({json:{
+    status:"ready",system:"colley",minTournaments:3,totalPlayers:1,startDate:"2026-01-01",endDate:"2026-06-30",
+    players:[{rank:1,canonicalPlayerId:2,name:"Bob",score:.6,tournaments:8,records:[]}]
+  }}));
+  const total = {name:"Bob",events:9,points:9,localPoints:8,oorPoints:1,oor:[event]};
+  await page.route("**/api/attendance?*", r => r.fulfill({json:new URL(r.request().url()).searchParams.has("sort")
+    ? {totalPlayers:1,players:[{...total,series:3}]} : {2:{...total,series:{Weekly:8}}}}));
+  await page.setViewportSize({width:360,height:740});
+  await page.goto(serverURL + "/ranking");
+  await expect(page.locator(".public-ranking-row .oor-link")).toHaveCount(0);
+  await page.locator(".public-ranking-row .player-toggle").click();
+  const oor = page.getByRole("region", {name:"Player events"}).getByRole("region", {name:"Out of region"});
+  await expect(oor).toContainText("1 event");
+  await expect(oor.getByRole("button")).toHaveText("View matches");
+  for (const view of ["Rankings","Attendance"]) {
+    if (view === "Attendance") await page.getByRole("button",{name:view,exact:true}).click();
+    await page.getByRole("button",{name:"Out-of-region matches for Bob"}).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("2–1");
+    await expect(dialog.getByRole("link")).toHaveAttribute("href",event.url);
+    await expect(dialog).toContainText("Opponent");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+});

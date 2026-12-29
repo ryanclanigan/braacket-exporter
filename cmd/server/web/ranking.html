@@ -166,6 +166,7 @@
         </dl>
         <p><strong>Winner bonus:</strong> +1 point when you win an event with 32+ entrants.</p>
         <p><strong>Series cap:</strong> 8 points per tournament series, including win bonuses. E.g. all Foco Weekly Wednesdays count toward the same cap.</p>
+        <p><strong>Out of region (OOR)</strong> · Each verified event adds 1 point once you earn 8 in-region points in this period. Expand a player and select View matches under Events → Out of region.</p>
         <p class="muted">Events where you were DQed do not count.</p>
       </details>
       </section>
@@ -173,6 +174,14 @@
       </div>
       <footer class="ranking-footer"><a href="api/v1">Public API and examples</a></footer>
     </main>
+    <dialog id="oor-dialog" aria-labelledby="oor-name">
+      <form method="dialog"><button type="submit">Close</button></form>
+      <small>Out-of-region attendance</small>
+      <h2 id="oor-name"></h2>
+      <p></p>
+      <div class="muted">These sets don’t affect ratings or head-to-head records.</div>
+      <section></section>
+    </dialog>
 
     <script src="league.js"></script>
     <script src="matchup-picker.js?v=3"></script>
@@ -388,9 +397,43 @@
         }
       }
 
+      const oorDialog = document.querySelector("#oor-dialog");
+
+      function addOORButton(cell, total, name, label = total.oor?.length + " OOR") {
+        cell.querySelector(".oor-link")?.remove();
+        if (!total.oor?.length) return;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "oor-link";
+        button.textContent = label;
+        button.setAttribute("aria-label", "Out-of-region matches for " + name);
+        button.setAttribute("aria-haspopup", "dialog");
+        button.onclick = (event) => {
+          event.stopPropagation();
+          oorDialog.querySelector("h2").textContent = name;
+          const credit = total.oorPoints
+            ? `${total.localPoints} in-region + ${total.oorPoints} OOR = ${total.points} points`
+            : `${total.localPoints} of 8 in-region points earned. OOR points are pending.`;
+          oorDialog.querySelector("p").textContent = showPoints ? credit : "Attendance only";
+          oorDialog.querySelector("section").innerHTML = total.oor.map(e => `
+            <article>
+              <time>${escapeHTML(e.date)}</time>
+              <a href="${escapeHTML(e.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(e.name)} ↗</a>
+              <div class="muted">Entered as ${escapeHTML(e.tag)}</div>
+              ${e.matches.map(m => `<div class="oor-set">
+                <strong class="${m.won ? "oor-win" : "oor-loss"}">${m.won ? "W" : "L"} ${escapeHTML(m.score)}</strong>
+                <span>${escapeHTML(m.opponent)}</span><small>${escapeHTML(m.round)}</small>
+              </div>`).join("")}
+            </article>`).join("");
+          oorDialog.showModal();
+          oorDialog.scrollTop = 0;
+        };
+        cell.append(button);
+      }
+
       async function loadAttendancePoints() {
-        const cells = [...rows.querySelectorAll(".ranking-attendance")];
-        cells.forEach((cell) => { cell.textContent = "…"; });
+        const cells = [...rows.querySelectorAll(showPoints ? ".ranking-attendance" : ".public-ranking-row td:last-child")];
+        if (showPoints) cells.forEach((cell) => { cell.textContent = "…"; });
         try {
           attendancePointsRequest ||= leagueFetch(`api/attendance?${new URLSearchParams(rankingFilters)}`).then((response) => {
             if (!response.ok) throw new Error("Attendance unavailable");
@@ -402,13 +445,27 @@
             throw error;
           });
           for (const cell of cells) {
-            const total = totals[cell.dataset.playerId] || { points: 0, events: 0, series: {} };
+            const row = cell.closest("tr");
+            const total = totals[row.dataset.playerKey] || { points: 0, events: 0, series: {} };
+            const oor = row.nextElementSibling.querySelector(".oor-events");
+            oor.hidden = !total.oor?.length;
+            if (!oor.hidden) {
+              const count = total.oor.length;
+              oor.querySelector("span").textContent = count + (count === 1 ? " event" : " events");
+              addOORButton(oor, total, row.querySelector(".player-toggle").textContent, "View matches");
+            }
+            if (!showPoints) {
+              if (total.oor?.length) cell.textContent = total.events;
+              continue;
+            }
             cell.textContent = total.points;
             cell.title = Object.entries(total.series).sort(([a], [b]) => a.localeCompare(b))
               .map(([series, points]) => `${series}: ${points}`).join("\n") || "No attendance points in this ranking period.";
+            if (total.oor?.length) cell.title += "\nOOR: " + (total.oorPoints || "pending");
             cell.previousElementSibling.textContent = total.events;
           }
         } catch (_) {
+          if (!showPoints) return;
           cells.forEach((cell) => {
             cell.innerHTML = '<button type="button" class="ranking-attendance-retry" title="Could not load attendance points. Retry">Retry</button>';
           });
@@ -439,6 +496,9 @@
                         <section class="ranking-events-panel" aria-label="Player events">
                           <div class="ranking-h2h-heading"><strong>Events</strong><span class="muted">In this ranking period</span></div>
                           <div class="ranking-events-content" aria-live="polite"></div>
+                          <section class="oor-events" aria-label="Out of region" hidden>
+                            <div><strong>Out of region</strong> <span class="muted"></span></div>
+                          </section>
                         </section>
                       </div>
                     </td>
@@ -447,7 +507,7 @@
               )
               .join("")
           : `<tr><td colspan="${showPoints ? 6 : 5}" class="muted">No players match the default ranking.</td></tr>`;
-        if (showPoints && players.length) loadAttendancePoints();
+        if (players.length) loadAttendancePoints();
       }
 
       async function getRankingJSON(url) {
@@ -511,6 +571,7 @@
             attendanceRows.innerHTML = data.players.length
               ? data.players.map((player, index) => `<tr><td>${offset + index + 1}</td><td><strong>${escapeHTML(player.name)}</strong></td><td>${player.events}</td>${showPoints ? `<td>${player.points}</td>` : ""}<td>${player.series}</td></tr>`).join("")
               : `<tr><td colspan="${showPoints ? 5 : 4}" class="muted">No attendance in this period.</td></tr>`;
+            data.players.forEach((p, i) => addOORButton(attendanceRows.rows[i].cells[1], p, p.name));
           } else {
             const data = offset === 0 ? currentRanking : currentRanking.savedRankingId
               ? await savedRankingPage(currentRanking.savedRankingId, offset, currentRanking.system)

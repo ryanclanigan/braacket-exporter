@@ -1013,3 +1013,53 @@ summary:hover,
   outline: 2px solid #075b4c;
   outline-offset: 2px;
 }
+
+.oor-events:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #b4c1af;
+}
+.oor-events strong { font-size: 15px; }
+.oor-events span { display: block; font-size: 13px; }
+.public-ranking-page .oor-events .oor-link {
+  margin: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.public-ranking-page .oor-link {
+  margin-left: .45rem;
+  padding: 2px 5px;
+  border: 1px solid #aac5b7;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font-size: .72rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.public-ranking-page .oor-link:hover { background: #e1eee4; }
+#oor-dialog {
+  width: min(30rem, 94vw);
+  max-height: 82vh;
+  padding: 22px;
+  background: #faf6e9;
+  color: var(--ink);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+#oor-dialog::backdrop { background: rgb(12 36 30 / 45%); }
+#oor-dialog form { float: right; }
+#oor-dialog :is(h2,p) { margin: 4px 0; }
+#oor-dialog article { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+#oor-dialog time { display: block; font-size: .85rem; }
+#oor-dialog a { color: var(--accent); font-weight: 700; }
+.oor-set { display: grid; grid-template-columns: 4rem 1fr 1fr; gap: 6px; padding-top: 8px; }
+.oor-set small { text-align: right; }
+.oor-win { color: #12674a; }
+.oor-loss { color: #ac3726; }
