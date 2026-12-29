@@ -933,9 +933,9 @@
                       ${item.isDefault ? `
                         <label style="display:flex;align-items:center;gap:0.5rem">
                           <input style="width:auto" type="checkbox" data-auto-refresh="${item.id}" ${item.autoRefresh ? "checked" : ""}>
-                          Auto-refresh after nightly Parry sync
+                          Refresh nightly even without matching imports
                         </label>
-                        <div class="muted">${data.nightlyParryEnabled ? "Uses the saved dates and filters. Changing the default turns this off." : "Nightly Parry sync is disabled on this server."}</div>` : ""}
+                        <div class="muted">${data.nightlyParryEnabled ? "Matching imports always refresh all affected snapshots. This extra nightly check applies only to the default." : "Nightly Parry sync is disabled on this server."}</div>` : ""}
                     </div>
                     <div class="stack-actions">
                       ${doublesSnapshotLink(item)}
@@ -1792,8 +1792,8 @@
           });
           if (!response.ok) throw new Error("Could not update auto-refresh. Reload to check the current default.");
           savedRankingFeedback.textContent = input.checked
-            ? "The default snapshot will refresh after successful nightly Parry syncs."
-            : "Automatic refresh is off.";
+            ? "The default will also refresh after nightly checks with no matching imports."
+            : "Matching imports will still refresh this snapshot.";
         } catch (error) {
           input.checked = !input.checked;
           savedRankingFeedback.textContent = error.message;
