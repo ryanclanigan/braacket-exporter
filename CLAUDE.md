@@ -2,6 +2,15 @@
 
 This file provides instructions and context for AI coding agents working on this project.
 
+## Database backups
+
+Before any work that can change a persistent local or production database, save a fresh backup of the database you will change on Ryan’s Mac. This includes imports, player merges, migrations, snapshot backfills, restores, and deployments that run database migrations at startup.
+
+- Store backups in the local checkout’s gitignored `data/backups/` directory. Use a unique filename such as `production-20261229T020901Z-before-player-merge.sqlite`. Include the source, UTC timestamp, and purpose.
+- Use SQLite’s online backup API or `.backup` so the copy includes committed WAL data. For production, transfer the consistent snapshot over SSH to this Mac. Remove any temporary server copy after transfer. Do not leave new backups or sync exports on the server.
+- Verify the completed standalone backup with `sqlite3 -readonly "file:$backup?immutable=1" 'PRAGMA quick_check;'` and require `ok` before making changes. If the transfer or check fails, stop before modifying the database and report the failure.
+- Keep backup files private and out of Git. Report the local backup path when handing off the work.
+
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:cdcea925 -->
 ## Beads Issue Tracker
 
