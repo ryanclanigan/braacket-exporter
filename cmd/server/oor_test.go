@@ -116,3 +116,55 @@ func TestOORExtraction(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestParryOORCombinesPhasesByAccount(t *testing.T) {
+	const root = "https://parry.gg/the-big-shorten-019f809e/melee-singles"
+	preview, err := extractOOR(root+"/top-64/bracket", func(link string) ([]byte, error) {
+		var payload string
+		switch link {
+		case root:
+			payload = `{"event":{"id":"singles","entrantSize":1,"game":{"name":"Super Smash Bros. Melee"},"state":4,"name":"Big Shorten","startDate":{"seconds":1770000000},"phasesList":[
+ {"name":"Pools","slug":"pools","bracketsList":[{"slug":"b1"}]},
+ {"name":"Top 64","slug":"top-64","bracketsList":[{"slug":"bracket"}]}]}}`
+		case root + "/pools/b1", root + "/top-64/bracket":
+			phase, count := "pool", 3
+			if strings.HasSuffix(link, "/bracket") {
+				phase, count = "top", 2
+			}
+			// Both players use the same tag, but only the first account advances.
+			var sets []string
+			for i := 0; i < count; i++ {
+				sets = append(sets, fmt.Sprintf(`{"id":"%s-%d","state":4,"slotsList":[{"seedId":"%s","placement":%d,"score":%d},{"seedId":"other","placement":%d,"score":%d}]}`, phase, i, phase, i%2, 2-i%2, 1-i%2, 1+i%2))
+			}
+			payload = fmt.Sprintf(`{"bracketProto":{"id":"%[1]s","seedsList":[
+ {"id":"%[1]s","eventEntrant":{"entrant":{"usersList":[{"id":"k","gamerTag":"Kacey"}]}}},
+ {"id":"other","eventEntrant":{"entrant":{"usersList":[{"id":"%[1]s-other","gamerTag":"Kacey"}]}}}],
+ "matchesList":[%[2]s]}}`, phase, strings.Join(sets, ","))
+		default:
+			t.Fatalf("unexpected request %s", link)
+		}
+		return []byte(`window.__remixContext = {"state":{"loaderData":{"route":` + payload + `}}};</script>`), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := preview.Entrants["parry:k"]
+	if len(preview.Entrants) != 3 || k == nil || len(k.Matches) != 5 {
+		t.Fatalf("expected five sets for one account, got %+v", preview.Entrants)
+	}
+	pools, top, wins := 0, 0, 0
+	for _, m := range k.Matches {
+		if strings.HasPrefix(m.Round, "Pools") {
+			pools++
+		}
+		if strings.HasPrefix(m.Round, "Top 64") {
+			top++
+		}
+		if m.Won {
+			wins++
+		}
+	}
+	if pools != 3 || top != 2 || wins != 3 {
+		t.Fatal(k.Matches)
+	}
+}

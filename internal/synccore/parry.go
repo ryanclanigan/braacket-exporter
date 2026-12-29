@@ -318,7 +318,20 @@ func stringPointer(value string) *string {
 }
 func intPointer(value int) *int { return &value }
 
-// ParrySinglesMatches parses a bracket without importing its players or results.
+// ParrySinglesMatches returns preview sets keyed by the player's Parry identity.
+// Seeds change between phases. Keep seed IDs in the regular import path, where
+// they link matches to the specific bracket's tournament_players rows.
 func ParrySinglesMatches(phase ParryPhase, bracket ParryBracket) []ParsedMatch {
-	return parseParryBracket(bracket.ID, "", "", phase, bracket).Matches
+	parsed := parseParryBracket(bracket.ID, "", "", phase, bracket)
+	identities := make(map[string]*string, len(parsed.Players))
+	for _, player := range parsed.Players {
+		identities[*player.BraacketPlayerID] = player.BraacketLeaguePlayerID
+	}
+	for i := range parsed.Matches {
+		m := &parsed.Matches[i]
+		m.Player1BraacketPlayerID = identities[*m.Player1BraacketPlayerID]
+		m.Player2BraacketPlayerID = identities[*m.Player2BraacketPlayerID]
+		m.WinnerBraacketPlayerID = identities[*m.WinnerBraacketPlayerID]
+	}
+	return parsed.Matches
 }
