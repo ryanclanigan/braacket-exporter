@@ -1393,9 +1393,9 @@ func (a *app) handleSyncParrySeries(w http.ResponseWriter, r *http.Request) {
 	}
 	defer runner.repo.Close()
 
-	imported, err := runner.service.SyncParrySeries()
-	a.invalidateImportedRankings(imported)
-	if err != nil {
+	imported, importErr := a.importSeriesLocked(runner)
+	refreshed, refreshErr := a.refreshRankingsLocked(false)
+	if err := errors.Join(importErr, refreshErr); err != nil {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("Imported %d Parry event(s). Sync reported errors: %w", imported, err))
 		return
 	}
@@ -1403,7 +1403,7 @@ func (a *app) handleSyncParrySeries(w http.ResponseWriter, r *http.Request) {
 		"status":        "ok",
 		"action":        "parry-series",
 		"importedCount": imported,
-		"summary":       fmt.Sprintf("Imported %d Parry event(s).", imported),
+		"summary":       fmt.Sprintf("Imported %d Parry event(s). Refreshed %d snapshot(s).", imported, refreshed),
 	})
 }
 

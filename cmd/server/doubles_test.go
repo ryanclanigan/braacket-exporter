@@ -217,7 +217,7 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 	post("/1/auto-refresh", `{"enabled":true}`, 404)
 	post("/1/default", "", 200)
 	post("/1/auto-refresh", `{}`, 400)
-	if err := a.refreshPublishedLocked(); err != nil {
+	if _, err := a.refreshRankingsLocked(true); err != nil {
 		t.Fatal(err)
 	}
 	if got := request("GET", "/1", "", 200); got.Events != 2 {
@@ -226,7 +226,7 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 	// A snapshot captured before the shared minimum must adopt it on refresh.
 	setupSQLiteFixture(t, path, `UPDATE saved_rankings SET snapshot_json=json_set(snapshot_json,'$.doublesMinTournaments',5) WHERE id=1`)
 	post("/1/auto-refresh", `{"enabled":true}`, 200)
-	if err := a.refreshPublishedLocked(); err != nil {
+	if _, err := a.refreshRankingsLocked(true); err != nil {
 		t.Fatal(err)
 	}
 	if got := request("GET", "/1", "", 200); got.Events != 1 || len(got.Teams) != 0 {
@@ -239,7 +239,7 @@ func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 		t.Fatalf("unexpected refresh %+v", got)
 	}
 	setupSQLiteFixture(t, path, "drop table doubles_resolved_members")
-	if err := a.refreshPublishedLocked(); err == nil {
+	if _, err := a.refreshRankingsLocked(true); err == nil {
 		t.Fatal("automatic refresh failed to detect unavailable doubles")
 	}
 	request("POST", "/1/refresh", "", 503)

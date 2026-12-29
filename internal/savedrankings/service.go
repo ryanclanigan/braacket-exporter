@@ -110,6 +110,9 @@ CREATE INDEX IF NOT EXISTS saved_rankings_saved_at_idx
 	if err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "saved_rankings", "refresh_pending", "ALTER TABLE saved_rankings ADD COLUMN refresh_pending INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if err := ensureColumn(db, "saved_rankings", "auto_refresh", "ALTER TABLE saved_rankings ADD COLUMN auto_refresh INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
@@ -292,7 +295,39 @@ func (s *Service) UpdateSnapshot(id int, snapshot Snapshot) (Entry, error) {
 	return s.storeSnapshot(id, snapshot, false)
 }
 
-// UpdateAutoRefreshSnapshot rechecks publication and opt-in at write time.
+// QueueImport marks every matching snapshot once, including non-defaults.
+// Match the singles LIKE and doubles substring filters used by the calculators.
+func (s *Service) QueueImport(date, name string, doubles bool) error {
+	predicate := "? LIKE '%' || tournament_name_like || '%'"
+	if doubles {
+		predicate = "instr(lower(?),lower(tournament_name_like)) > 0"
+	}
+	_, err := s.db.Exec(`UPDATE saved_rankings SET refresh_pending=1
+ WHERE league_slug=? AND ? BETWEEN start_date AND end_date AND refresh_pending=0 AND `+predicate, s.league, date, name)
+	return err
+}
+
+// Pending work survives a failed refresh. An opted-in default also refreshes
+// after successful scheduled checks that found no matching events.
+func (s *Service) RefreshIDs(includeDefault bool) ([]int, error) {
+	rows, err := s.db.Query(`SELECT id FROM saved_rankings WHERE league_slug=?
+ AND (refresh_pending=1 OR (? AND is_default=1 AND auto_refresh=1)) ORDER BY id`, s.league, includeDefault)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// UpdateAutoRefreshSnapshot rechecks eligibility when the snapshot is written.
 func (s *Service) UpdateAutoRefreshSnapshot(id int, snapshot Snapshot) (Entry, error) {
 	return s.storeSnapshot(id, snapshot, true)
 }
@@ -305,8 +340,8 @@ func (s *Service) storeSnapshot(id int, snapshot Snapshot, automatic bool) (Entr
 	now := time.Now().UTC().Format(time.RFC3339)
 	result, err := s.db.Exec(`
 UPDATE saved_rankings
-SET snapshot_json = ?, total_players = ?, generated_at = ?, saved_at = ?
-WHERE id = ? AND league_slug=? AND (?=0 OR (is_default=1 AND auto_refresh=1))`,
+SET snapshot_json = ?, total_players = ?, generated_at = ?, saved_at = ?, refresh_pending=0
+WHERE id = ? AND league_slug=? AND (?=0 OR refresh_pending=1 OR (is_default=1 AND auto_refresh=1))`,
 		string(snapshotJSON),
 		snapshot.TotalPlayers,
 		snapshot.GeneratedAt,
