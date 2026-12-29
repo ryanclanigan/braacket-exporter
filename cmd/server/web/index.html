@@ -82,6 +82,36 @@
               <div id="saved-ranking-list" class="saved-ranking-list"></div>
             </section>
 
+            <details class="saved-rankings-panel" id="oor-admin">
+              <summary><strong>Out-of-region attendance</strong></summary>
+              <p class="muted">Each OOR singles event adds one point after 8 in-region points. Sets appear on the public page and stay outside ratings and head-to-head records.</p>
+              <fieldset>
+                <div class="matchup-picker-field" id="oor-search">
+                  <label>Local player<input type="search" autocomplete="off" placeholder="Find player by tag" /></label>
+                  <select name="oor-account" hidden><option value=""></option></select>
+                  <span class="muted" aria-live="polite"></span>
+                </div>
+                <div id="oor-player" hidden>
+                  <div id="oor-history"></div>
+                  <form class="filters compact" id="oor-preview">
+                    <label>Parry or start.gg singles event<input type="url" required placeholder="https://…" /></label>
+                    <button class="button-secondary">Preview matches</button>
+                  </form>
+                </div>
+                <div id="oor-confirm" hidden>
+                  <strong></strong>
+                  <div class="matchup-picker-field">
+                    <label>Bracket entrant<input type="search" autocomplete="off" placeholder="Filter bracket tags" /></label>
+                    <select name="oor-entrant" hidden><option value=""></option></select>
+                    <span class="muted" aria-live="polite"></span>
+                  </div>
+                  <div id="oor-sets"></div>
+                  <button type="button" class="button-primary" disabled>Save attendance</button>
+                </div>
+              </fieldset>
+              <div role="status" class="muted"></div>
+            </details>
+
             <form id="ranking-form" class="filters">
               <label>
                 System
@@ -382,6 +412,7 @@
 
     <script src="league.js"></script>
     <script src="matchup-picker.js"></script>
+    <script type="module" src="oor-admin.js"></script>
     <script type="module">
       const matchupPicker = createMatchupPicker(document.querySelector("#ranking-matchup-picker"));
       const pointsToggle = document.querySelector("#show-attendance-points");
@@ -431,7 +462,7 @@
       const rankingTableWrap = document.querySelector("#ranking-table-wrap");
       const savedRankingForm = document.querySelector("#saved-ranking-form");
       if (activeLeague === "comelee") document.querySelector("#saved-ranking-feedback").textContent =
-        "Singles and doubles use the same minimum. Teams must play that many events together. Refresh Snapshot recalculates all four rankings. Only the default snapshot can refresh automatically.";
+        "Singles and doubles use the same minimum. Teams must play that many events together. Refresh Snapshot recalculates all four rankings. Matching snapshots refresh after automatic imports.";
       const savedRankingFeedback = document.querySelector("#saved-ranking-feedback");
       const savedRankingList = document.querySelector("#saved-ranking-list");
       const playerResults = document.querySelector("#player-results");

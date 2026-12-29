@@ -1400,3 +1400,27 @@ th {
   .public-ranking-row > td:nth-child(6)::after { content: " pts"; }
   .ranking-detail-row:not([hidden]), .ranking-detail-row > td { display: block; padding: 0; }
 }
+
+#oor-admin summary { cursor: pointer; }
+#oor-admin fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+#oor-admin :is(form, #oor-history, #oor-confirm, #oor-sets) { margin-block: 12px; }
+#oor-admin label { min-width: 0; flex: 1; }
+#oor-admin select { max-width: 100%; }
+#oor-admin #oor-history > div { padding: 6px 0; overflow-wrap: anywhere; }
+#oor-admin #oor-sets { max-height: 16rem; overflow: auto; line-height: 1.7; }
+#oor-admin .matchup-picker-field { position: relative; margin-block: 10px; }
+#oor-admin .matchup-picker-field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+#oor-admin .names {
+  position: absolute;
+  inset: 100% 0 auto;
+  z-index: 5;
+  background: #fffdf6;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 18px #142e251f;
+  max-height: min(40vh, 16rem);
+  overflow: auto;
+}
+#oor-admin .names > * { display: block; padding: 10px 14px; overflow-wrap: anywhere; }
+#oor-admin .names [role=option] { cursor: pointer; }
+#oor-admin .names [role=option]:is(:hover, [aria-selected=true]) { background: #daeee4; }
