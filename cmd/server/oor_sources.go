@@ -18,7 +18,7 @@ import (
 
 type oorFetch func(string) ([]byte, error)
 
-func previewOOR(ctx context.Context, link string) (*oorPreview, error) {
+func (c *oorPreviews) preview(ctx context.Context, link string) (*oorPreview, error) {
 	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
 	defer cancel()
 	client := http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -27,7 +27,7 @@ func previewOOR(ctx context.Context, link string) (*oorPreview, error) {
 		}
 		return nil
 	}}
-	return extractOOR(link, func(address string) ([]byte, error) {
+	return c.extract(link, func(address string) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
 			return nil, err
@@ -51,36 +51,51 @@ func previewOOR(ctx context.Context, link string) (*oorPreview, error) {
 
 var oorSlug = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
 
-func extractOOR(link string, fetch oorFetch) (*oorPreview, error) {
+func oorEventURL(link string) (string, error) {
 	invalid := errors.New("paste a Parry or start.gg singles event link, including the event slug")
 	u, err := url.Parse(strings.TrimSpace(link))
 	if err != nil || u.Scheme != "https" || u.User != nil {
-		return nil, invalid
+		return "", invalid
 	}
 	path := strings.Split(strings.Trim(u.Path, "/"), "/")
-	p := &oorPreview{Entrants: map[string]*oorEntrant{}}
 	switch strings.ToLower(u.Host) {
 	case "parry.gg":
 		if len(path) < 2 || !oorSlug.MatchString(path[0]) || !oorSlug.MatchString(path[1]) {
-			return nil, invalid
+			return "", invalid
 		}
-		p.URL = "https://parry.gg/" + strings.Join(path[:2], "/")
-		err = p.parry(fetch)
+		return "https://parry.gg/" + strings.Join(path[:2], "/"), nil
 	case "start.gg", "www.start.gg":
 		if len(path) < 4 || path[0] != "tournament" || path[2] != "event" || !oorSlug.MatchString(path[1]) || !oorSlug.MatchString(path[3]) {
-			return nil, invalid
+			return "", invalid
 		}
-		slug := strings.Join(path[:4], "/")
-		p.URL = "https://www.start.gg/" + slug
-		err = p.startGG(fetch, path[1], slug)
+		return "https://www.start.gg/" + strings.Join(path[:4], "/"), nil
 	default:
-		return nil, invalid
+		return "", invalid
+	}
+}
+
+func (c *oorPreviews) extract(link string, fetch oorFetch) (*oorPreview, error) {
+	root, err := oorEventURL(link)
+	if err != nil {
+		return nil, err
+	}
+	if p := c.byURL(root); p != nil {
+		return p, nil
+	}
+	p := &oorPreview{oorEvent: oorEvent{URL: root}, Entrants: map[string]*oorEntrant{}}
+	if slug, ok := strings.CutPrefix(root, "https://www.start.gg/"); ok {
+		err = p.startGG(fetch, strings.Split(slug, "/")[1], slug)
+	} else {
+		err = p.parry(fetch)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if len(p.Entrants) == 0 || !isDateValue(p.Date) {
 		return nil, errors.New("could not find a dated event with completed, non-DQ matches")
+	}
+	if err := c.remember(p); err != nil {
+		return nil, err
 	}
 	return p, nil
 }

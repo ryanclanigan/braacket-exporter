@@ -89,18 +89,38 @@ type oorPreviews struct {
 	items []*oorPreview
 }
 
+const oorPreviewTTL = 15 * time.Minute
+
 func (c *oorPreviews) remember(p *oorPreview) error {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
 	p.Token = fmt.Sprintf("%x", nonce)
-	p.expires = time.Now().Add(15 * time.Minute)
+	p.expires = time.Now().Add(oorPreviewTTL)
 	c.Lock()
 	defer c.Unlock()
 	c.items = append([]*oorPreview{p}, c.items[:min(len(c.items), 3)]...)
 	return nil
 }
+
+// Reuse a complete event across players. Keep recently used events at the
+// front so repeated previews do not evict unrelated events or their tokens.
+func (c *oorPreviews) byURL(root string) *oorPreview {
+	c.Lock()
+	defer c.Unlock()
+	now := time.Now()
+	for i, p := range c.items {
+		if p.URL == root && now.Before(p.expires) {
+			copy(c.items[1:i+1], c.items[:i])
+			c.items[0] = p
+			p.expires = now.Add(oorPreviewTTL)
+			return p
+		}
+	}
+	return nil
+}
+
 func (c *oorPreviews) get(token string) *oorPreview {
 	c.Lock()
 	defer c.Unlock()
@@ -152,13 +172,9 @@ func (a *app) handleOOR(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.URL != "" {
-			p, err := previewOOR(r.Context(), req.URL)
+			p, err := a.oor.preview(r.Context(), req.URL)
 			if err != nil {
 				writeError(w, 422, err)
-				return
-			}
-			if err := a.oor.remember(p); err != nil {
-				writeError(w, 500, err)
 				return
 			}
 			writeJSON(w, 200, p)

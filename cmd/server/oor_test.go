@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOORAttendance(t *testing.T) {
@@ -93,11 +94,11 @@ func TestOORAttendance(t *testing.T) {
 
 func TestOORExtraction(t *testing.T) {
 	for _, link := range []string{"https://example.org/event", "https://parry.gg:8080/a/b", "https://parry.gg/a/..", "https://start.gg/tournament/one"} {
-		if _, err := extractOOR(link, func(string) ([]byte, error) { t.Fatal("unexpected fetch"); return nil, nil }); err == nil {
+		if _, err := new(oorPreviews).extract(link, func(string) ([]byte, error) { t.Fatal("unexpected fetch"); return nil, nil }); err == nil {
 			t.Fatal(link)
 		}
 	}
-	p, err := extractOOR("https://start.gg/tournament/open/event/singles/brackets/1", func(link string) ([]byte, error) {
+	p, err := new(oorPreviews).extract("https://start.gg/tournament/open/event/singles/brackets/1", func(link string) ([]byte, error) {
 		switch {
 		case strings.Contains(link, "/tournament/"):
 			return []byte(`{"entities":{"tournament":{"name":"Open","startAt":1770000000},"event":[{"id":3,"videogameId":1,"state":3,"slug":"tournament/open/event/singles"}]}}`), nil
@@ -119,7 +120,8 @@ func TestOORExtraction(t *testing.T) {
 
 func TestParryOORCombinesPhasesByAccount(t *testing.T) {
 	const root = "https://parry.gg/the-big-shorten-019f809e/melee-singles"
-	preview, err := extractOOR(root+"/top-64/bracket", func(link string) ([]byte, error) {
+	var cache oorPreviews
+	preview, err := cache.extract(root+"/top-64/bracket", func(link string) ([]byte, error) {
 		var payload string
 		switch link {
 		case root:
@@ -147,6 +149,15 @@ func TestParryOORCombinesPhasesByAccount(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	noFetch := func(string) ([]byte, error) { t.Fatal("re-fetched cached bracket"); return nil, nil }
+	again, err := cache.extract(root+"?tab=standings", noFetch)
+	if err != nil || again != preview || len(cache.items) != 1 {
+		t.Fatal("expected same preview", err)
+	}
+	preview.expires = time.Time{}
+	if cache.get(preview.Token) != nil || cache.byURL(root) != nil {
+		t.Fatal("expired preview reused")
 	}
 	k := preview.Entrants["parry:k"]
 	if len(preview.Entrants) != 3 || k == nil || len(k.Matches) != 5 {
