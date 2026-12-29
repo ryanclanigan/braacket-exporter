@@ -363,6 +363,7 @@ func (server *app) routes() http.Handler {
 	mux.HandleFunc("/api/attendance", server.handleAttendance)
 	mux.HandleFunc("/api/rankings", server.handleRankings)
 	mux.HandleFunc("/api/doubles-rankings", server.handleDoubles)
+	mux.HandleFunc("/api/doubles-history", server.handleDoublesHistory)
 	mux.HandleFunc("/api/saved-rankings", server.handleSavedRankings)
 	mux.HandleFunc("/api/saved-rankings/", server.handleSavedRankingByID)
 	mux.HandleFunc("/api/sync/summary", server.handleSyncSummary)

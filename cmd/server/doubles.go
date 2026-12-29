@@ -113,12 +113,19 @@ func validDoublesSides(a, b []string) bool {
 		a[0] != b[0] && a[0] != b[1] && a[1] != b[0] && a[1] != b[1]
 }
 
-func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doublesBoard, error) {
-	board := doublesBoard{System: "colley", MinActiveTeams: minActiveTeams, Individuals: []*doublesIndividual{}, Teams: []*doublesTeam{}}
+type doublesEntry struct{ event, team string }
+type doublesGame struct {
+	event, title, date, url string
+	winScore, lossScore     *int
+	doublesResult
+}
+
+// Ratings and drill-downs must count exactly the same completed sets.
+func ratedDoublesGames(tx *sql.Tx, start, end, filter string) ([]doublesGame, map[doublesEntry]string, error) {
 	const period = " e.date between ? and ? and instr(lower(e.name),lower(?))>0 "
-	type entry struct{ event, team string }
-	teams := map[entry][]string{}
-	names := map[entry]string{}
+
+	teams := map[doublesEntry][]string{}
+	names := map[doublesEntry]string{}
 	rows, err := tx.Query(`select m.event_id,m.team_id,coalesce('player:'||m.canonical_player_id,m.player_id),
  coalesce(d.name,p.name,m.tag) from doubles_resolved_members m join doubles_events e on e.id=m.event_id
  left join players p on p.id=m.canonical_player_id
@@ -127,45 +134,43 @@ func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doubl
  where coalesce(r.decision,m.method,'') not in ('ignored','unassigned') and `+period+`
  order by e.date,e.id,m.player_id`, start, end, filter)
 	if err != nil {
-		return board, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key entry
+		var key doublesEntry
 		var id, name string
 		if err := rows.Scan(&key.event, &key.team, &id, &name); err != nil {
-			return board, err
+			return nil, nil, err
 		}
 		teams[key] = append(teams[key], id)
-		names[entry{key.event, id}] = strings.TrimSpace(name)
+		names[doublesEntry{key.event, id}] = strings.TrimSpace(name)
 	}
 	if err := rows.Err(); err != nil {
-		return board, err
+		return nil, nil, err
 	}
 	// Match the offline ranking order. Set IDs are a stable proxy within a bracket.
-	sets, err := tx.Query(`select e.id,e.name,s.winner,s.loser from doubles_sets s join doubles_events e on e.id=s.event_id
+	sets, err := tx.Query(`select e.id,e.name,e.date,e.url,s.winner,s.loser,s.winner_score,s.loser_score from doubles_sets s join doubles_events e on e.id=s.event_id
  where s.dq=0 and `+period+` order by e.date,e.id,cast(s.set_id as integer),s.set_id`, start, end, filter)
 	if err != nil {
-		return board, err
+		return nil, nil, err
 	}
 	defer sets.Close()
 	// Count distinct, resolved pairs after removing DQs and invalid sets.
 	// Buffer results so even the first set is rated only if its bracket qualifies.
-	type playedSet struct {
-		event string
-		doublesResult
-	}
-	var played []playedSet
+	var played []doublesGame
 	active := map[string]map[doublesPair]bool{}
 	for sets.Next() {
-		var event, title, w, l string
-		if err := sets.Scan(&event, &title, &w, &l); err != nil {
-			return board, err
+		var game doublesGame
+		var w, l string
+		if err := sets.Scan(&game.event, &game.title, &game.date, &game.url, &w, &l, &game.winScore, &game.lossScore); err != nil {
+			return nil, nil, err
 		}
-		if !standardDoubles(title) {
+		event := game.event
+		if !standardDoubles(game.title) {
 			continue
 		}
-		win, lose := teams[entry{event, w}], teams[entry{event, l}]
+		win, lose := teams[doublesEntry{event, w}], teams[doublesEntry{event, l}]
 		if !validDoublesSides(win, lose) {
 			continue
 		}
@@ -176,21 +181,34 @@ func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doubl
 			active[event] = map[doublesPair]bool{}
 		}
 		active[event][a], active[event][b] = true, true
-		played = append(played, playedSet{event, doublesResult{a, b}})
+		game.doublesResult = doublesResult{a, b}
+		played = append(played, game)
 	}
 	if err := sets.Err(); err != nil {
-		return board, err
+		return nil, nil, err
 	}
 
+	qualified := played[:0]
+	for _, game := range played {
+		if len(active[game.event]) >= minActiveTeams {
+			qualified = append(qualified, game)
+		}
+	}
+	return qualified, names, nil
+}
+
+func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doublesBoard, error) {
+	board := doublesBoard{System: "colley", MinActiveTeams: minActiveTeams, Individuals: []*doublesIndividual{}, Teams: []*doublesTeam{}}
+	played, names, err := ratedDoublesGames(tx, start, end, filter)
+	if err != nil {
+		return board, err
+	}
 	individuals := map[string]*doublesIndividual{}
 	records := map[doublesPair]*doublesTeam{}
 	var results []doublesResult
 	last := ""
 	for _, set := range played {
 		event, a, b := set.event, set.winner, set.loser
-		if len(active[event]) < minActiveTeams {
-			continue
-		}
 		if event != last {
 			board.Events++
 			last = event
@@ -208,7 +226,7 @@ func computeDoubles(tx *sql.Tx, start, end, filter string, minEvents int) (doubl
 			}
 			for _, id := range pair {
 				player := individuals[id]
-				player.Name = names[entry{event, id}]
+				player.Name = names[doublesEntry{event, id}]
 				if player.lastEvent != event {
 					player.Events++
 					player.lastEvent = event

@@ -15,7 +15,7 @@ const extraPairs = `
  insert into doubles_resolved_members select id,'ef','zz'||id||'f',null,'F',null from doubles_events;
  insert into doubles_resolved_members select id,'gh','zz'||id||'g',null,'G',null from doubles_events;
  insert into doubles_resolved_members select id,'gh','zz'||id||'h',null,'H',null from doubles_events;
- insert into doubles_sets select id,'100','ef','gh',0 from doubles_events;`
+ insert into doubles_sets(event_id,set_id,winner,loser,dq) select id,'100','ef','gh',0 from doubles_events;`
 
 func TestDoublesRanking(t *testing.T) {
 	a := &app{dbPath: filepath.Join(t.TempDir(), "rank.sqlite")}
@@ -45,8 +45,8 @@ func TestDoublesRanking(t *testing.T) {
 	get(query+"0", 400)
 	get("/api/doubles-rankings?startDate=2026-01-01&endDate=2025-01-01&minTournaments=1", 400)
 	_, err = db.Exec(`
- create table doubles_events(id,date,name);
- create table doubles_sets(event_id,set_id,winner,loser,dq);
+ create table doubles_events(id,date,name,url text default '');
+ create table doubles_sets(event_id,set_id,winner,loser,dq,winner_score,loser_score);
  create table doubles_resolved_members(event_id,team_id,player_id,canonical_player_id,tag,method);
  create table doubles_display_names(player_id,name);
  create table doubles_review(account,decision);
@@ -54,8 +54,8 @@ func TestDoublesRanking(t *testing.T) {
  insert into players values(1,'Old');
  insert into doubles_display_names values(1,'A');
  insert into doubles_review values('g','ignored');
- insert into doubles_events values('x','2025-01-01','Weekly'),('y','2025-12-31','Monthly'),('z','2026-01-01','Future');
- insert into doubles_sets values('x','1','ab','cd',0),('x','2','cd','ab',1),
+ insert into doubles_events(id,date,name) values('x','2025-01-01','Weekly'),('y','2025-12-31','Monthly'),('z','2026-01-01','Future');
+ insert into doubles_sets(event_id,set_id,winner,loser,dq) values('x','1','ab','cd',0),('x','2','cd','ab',1),
  ('x','3','ab','bad',0),('x','4','ab','ignored',0),('y','5','ac','bd',0),('z','6','ab','cd',0);
  insert into doubles_resolved_members values
  ('x','ab','a',1,'a',null),('x','ab','b',null,'B',null),
@@ -69,6 +69,20 @@ func TestDoublesRanking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	history := func(params string) []doublesHistoryEvent {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/api/doubles-history?startDate=2025-01-01&endDate=2025-12-31&"+params, nil)
+		(&adminAuth{}).protect(handler).ServeHTTP(rec, req)
+		var response struct{ Events []doublesHistoryEvent }
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		return response.Events
+	}
+	if len(history("playerId=player:1")) != 0 {
+		t.Fatal("undersized event in history")
+	}
 	if got := get(query+"1", 200); got.Events != 0 || got.Sets != 0 {
 		t.Fatal("invalid sets counted towards the bracket minimum")
 	}
@@ -81,6 +95,21 @@ func TestDoublesRanking(t *testing.T) {
 	}
 	if b.System != "colley" || b.Teams[0].Skill != .625 || b.Teams[0].Partnership != .625 {
 		t.Fatalf("unexpected Colley scores: %+v", b.Teams[0])
+	}
+	if _, err := db.Exec("update doubles_sets set winner_score=3,loser_score=1 where set_id='1'"); err != nil {
+		t.Fatal(err)
+	}
+	if events := history("playerId=player:1"); len(events) != 2 || events[0].Sets[0].Partner != "B" || events[1].Sets[0].Partner != "C" || events[1].Sets[0].Score != nil {
+		t.Fatal(events)
+	}
+	if events := history("playerId=b&partnerId=player:1"); len(events) != 1 || len(events[0].Sets) != 1 || !events[0].Sets[0].Won || events[0].Sets[0].Opponents != (doublesPair{"C", "D"}) {
+		t.Fatal(events)
+	}
+	if events := history("playerId=c&partnerId=d"); len(events) != 1 || events[0].Sets[0].Won || *events[0].Sets[0].Score != 1 || *events[0].Sets[0].Against != 3 {
+		t.Fatal(events)
+	}
+	if events := history("playerId=player:1&tournamentNameLike=month"); len(events) != 1 || events[0].Name != "Monthly" {
+		t.Fatal(events)
 	}
 	var wins []*doublesTeam
 	for _, team := range b.Teams {
@@ -126,13 +155,13 @@ func TestDoublesRanking(t *testing.T) {
 func TestDoublesSnapshotCaptureAndRefresh(t *testing.T) {
 	path := savedRankingFixture(t)
 	setupSQLiteFixture(t, path, `
- create table doubles_events(id,date,name);
- create table doubles_sets(event_id,set_id,winner,loser,dq);
+ create table doubles_events(id,date,name,url text default '');
+ create table doubles_sets(event_id,set_id,winner,loser,dq,winner_score,loser_score);
  create table doubles_resolved_members(event_id,team_id,player_id,canonical_player_id,tag,method);
  create table doubles_display_names(player_id,name);
  create table doubles_review(account,decision);
- insert into doubles_events values('x','2026-01-01','Weekly'),('y','2026-01-31','Weekly'),('z','2026-01-10','Monthly');
- insert into doubles_sets select id,'1','ab','cd',0 from doubles_events;
+ insert into doubles_events(id,date,name) values('x','2026-01-01','Weekly'),('y','2026-01-31','Weekly'),('z','2026-01-10','Monthly');
+ insert into doubles_sets(event_id,set_id,winner,loser,dq) select id,'1','ab','cd',0 from doubles_events;
  insert into doubles_resolved_members select id,'ab','a',1,'Alice',null from doubles_events;
  insert into doubles_resolved_members select id,'ab','b',2,'Bob',null from doubles_events;
  insert into doubles_resolved_members select id,'cd','c',null,'C',null from doubles_events;

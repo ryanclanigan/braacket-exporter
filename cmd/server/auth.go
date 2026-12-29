@@ -71,7 +71,7 @@ func publicRead(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/v1", "/api/v1/", "/api/v1/openapi.json",
 		"/ranking", "/ranking.html", "/ranking/", "/league.js", "/app.css", "/ranking.css", "/matchup-picker.js", "/doubles.js", "/assets/tourknee-mark.svg",
-		"/api/health", "/api/attendance", "/api/player-events", "/api/matchup-events", "/api/ranking-players", "/api/rankings", "/api/doubles-rankings", "/api/saved-rankings":
+		"/api/health", "/api/attendance", "/api/player-events", "/api/matchup-events", "/api/ranking-players", "/api/rankings", "/api/doubles-rankings", "/api/doubles-history", "/api/saved-rankings":
 		return true
 	}
 	_, v1 := publicV1[r.URL.Path]
