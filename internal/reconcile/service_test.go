@@ -74,6 +74,8 @@ VALUES
   (2, 'name:dial m', NULL, 'Dial M', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
 INSERT INTO tournament_players (id, tournament_id, attempt_id, canonical_player_id, name)
 VALUES (10, 1, 1, 2, 'Dial M');
+INSERT INTO oor_attendance(league_slug,player_id,event_key,event_date,name,url,entrant_id,tag,matches_json)
+VALUES ('test',2,'away','2026-01-02','Away','https://parry.gg/away/singles','a','Dial M','[]');
 `)
 
 	result, err := NewService(db).FixMixedLeagueAndNameOnly("Dial M")
@@ -90,6 +92,10 @@ VALUES (10, 1, 1, 2, 'Dial M');
 	assertSinglePlayerRow(t, db, 1, "league:l3")
 	assertAlias(t, db, "normalized_name", "dial m", 1)
 	assertTournamentPlayerTarget(t, db, 10, 1)
+	var owner int
+	if err := db.QueryRow("SELECT player_id FROM oor_attendance WHERE event_key='away'").Scan(&owner); err != nil || owner != 1 {
+		t.Fatalf("OOR owner %d: %v", owner, err)
+	}
 }
 
 func TestFixMixedLeagueAndNameOnlyRefusesNonDQMatches(t *testing.T) {

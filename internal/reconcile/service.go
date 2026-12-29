@@ -382,6 +382,10 @@ func (s *Service) mergeCanonicalPlayers(tx *sql.Tx, targetCanonicalPlayerID int,
 			return 0, err
 		}
 		updated += int(rows)
+		// Preserve external attendance. Conflicting entrants require review before merging.
+		if _, err := tx.Exec(`UPDATE oor_attendance SET player_id=? WHERE player_id=?`, targetCanonicalPlayerID, sourceID); err != nil {
+			return 0, fmt.Errorf("move out-of-region attendance from player %d to %d: %w", sourceID, targetCanonicalPlayerID, err)
+		}
 		if _, err := tx.Exec(`DELETE FROM players WHERE id = ?`, sourceID); err != nil {
 			return 0, err
 		}
