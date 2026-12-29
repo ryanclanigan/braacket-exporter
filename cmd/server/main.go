@@ -33,6 +33,7 @@ import (
 var embeddedFiles embed.FS
 
 type app struct {
+	oor               oorPreviews
 	exportCache       v1ExportCache
 	dbPath            string
 	addr              string
@@ -363,6 +364,7 @@ func (server *app) routes() http.Handler {
 	mux.HandleFunc("/api/regions/delete", server.handleDeleteRegion)
 	mux.HandleFunc("/api/player-events", server.handlePlayerEvents)
 	mux.HandleFunc("/api/matchup-events", server.handleMatchupEvents)
+	mux.HandleFunc("/api/oor", server.handleOOR)
 	mux.HandleFunc("/api/attendance", server.handleAttendance)
 	mux.HandleFunc("/api/rankings", server.handleRankings)
 	mux.HandleFunc("/api/doubles-rankings", server.handleDoubles)

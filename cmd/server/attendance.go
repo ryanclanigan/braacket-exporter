@@ -36,6 +36,7 @@ func attendanceSeries(name string) string {
 }
 
 type attendanceTotal struct {
+	oorCredit
 	Points int            `json:"points"`
 	Events int            `json:"events"`
 	Series map[string]int `json:"series"`
@@ -232,6 +233,7 @@ func loadAttendance(db *sql.DB, league string, start, end, filter string) (map[i
 }
 
 type attendanceStanding struct {
+	oorCredit
 	PlayerID int    `json:"playerId"`
 	Name     string `json:"name"`
 	Events   int    `json:"events"`
@@ -252,6 +254,7 @@ func attendanceStandings(db *sql.DB, totals map[int]*attendanceTotal, sortBy str
 			return nil, err
 		}
 		if total := totals[row.PlayerID]; total != nil && total.Events > 0 {
+			row.oorCredit = total.oorCredit
 			row.Events, row.Points, row.Series = total.Events, total.Points, len(total.Series)
 			standings = append(standings, row)
 		}
@@ -297,7 +300,11 @@ func (a *app) handleAttendance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	totals, err := loadAttendance(db, a.league(), start, end, strings.TrimSpace(r.URL.Query().Get("tournamentNameLike")))
+	filter := strings.TrimSpace(r.URL.Query().Get("tournamentNameLike"))
+	totals, err := loadAttendance(db, a.league(), start, end, filter)
+	if err == nil {
+		err = addOOR(db, totals, a.league(), start, end, filter)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return

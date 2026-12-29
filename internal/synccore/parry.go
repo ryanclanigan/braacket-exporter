@@ -317,3 +317,8 @@ func stringPointer(value string) *string {
 	return &value
 }
 func intPointer(value int) *int { return &value }
+
+// ParrySinglesMatches parses a bracket without importing its players or results.
+func ParrySinglesMatches(phase ParryPhase, bracket ParryBracket) []ParsedMatch {
+	return parseParryBracket(bracket.ID, "", "", phase, bracket).Matches
+}

@@ -102,6 +102,21 @@ CREATE TABLE IF NOT EXISTS players (
   last_seen_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS oor_attendance (
+  id INTEGER PRIMARY KEY,
+  league_slug TEXT NOT NULL,
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  event_key TEXT NOT NULL,
+  event_date TEXT NOT NULL,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  entrant_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  matches_json TEXT NOT NULL,
+  UNIQUE(league_slug, player_id, event_key),
+  UNIQUE(league_slug, event_key, entrant_id)
+);
+
 CREATE TABLE IF NOT EXISTS tournament_players (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tournament_id INTEGER NOT NULL,
