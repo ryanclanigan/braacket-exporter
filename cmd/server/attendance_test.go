@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -149,5 +150,44 @@ func TestAttendanceSeries(t *testing.T) {
 	}
 	if attendanceSeries("The Mix") != "the mix" {
 		t.Fatal("lowercase word treated as Roman numeral")
+	}
+}
+
+func TestMinimumPointsPreservesPlacementBeforePagination(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "points.sqlite")
+	repo, err := openSyncRepo(path, "comelee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.Close()
+	setupSQLiteFixture(t, path, `
+ PRAGMA foreign_keys=OFF;
+ INSERT INTO players(id,name,canonical_name,first_seen_at,last_seen_at) VALUES(1,'A','a','',''),(2,'B','b','',''),(3,'C','c','','');
+ INSERT INTO tournaments(id,braacket_id,url,league_slug,queue_state,name,tournament_date,first_seen_at,last_seen_at) VALUES
+ (1,'1','u','comelee','imported','Local','2026-01-01','',''),
+ (2,'2','v','comelee','imported','Small','2026-01-02','','');
+ INSERT INTO tournament_players(tournament_id,attempt_id,name,canonical_player_id)
+ SELECT 1,1,'tag'||n,n FROM (SELECT 2 n UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9);
+ INSERT INTO tournament_players(tournament_id,attempt_id,name,canonical_player_id) VALUES(2,1,'A',1);
+ `)
+	a := &app{dbPath: path}
+	req := httptest.NewRequest("GET", "/api/attendance?startDate=2026-01-01&endDate=2026-01-31&sort=events&minPoints=1&limit=1&offset=1", nil)
+	w := httptest.NewRecorder()
+	a.handleAttendance(w, req)
+	var data struct {
+		Players      []attendanceStanding
+		TotalPlayers int
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || data.TotalPlayers != 2 || len(data.Players) != 1 || data.Players[0].Rank != 3 || data.Players[0].Name != "C" {
+		t.Fatal(w.Body.String(), err)
+	}
+	players := []map[string]any{{"canonicalPlayerId": 1}, {"canonicalPlayerId": 2}, {"canonicalPlayerId": float64(3)}}
+	response := rankingResponse{StartDate: "2026-01-01", EndDate: "2026-01-31", Offset: 1, Limit: 1}
+	if !a.filterRankingPage(w, req, &response, players) {
+		t.Fatal(w.Body.String())
+	}
+	page := response.Players.([]map[string]any)
+	if response.TotalPlayers != 2 || len(page) != 1 || page[0]["rank"] != 3 || players[2]["rank"] != nil {
+		t.Fatal(response)
 	}
 }

@@ -756,7 +756,10 @@ func (a *app) handleRankings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.buildRankingResponse(query, fullPlayers, generatedAt, "live", 0, "", ""))
+	response := a.buildRankingResponse(query, fullPlayers, generatedAt, "live", 0, "", "")
+	if a.filterRankingPage(w, r, &response, fullPlayers) {
+		writeJSON(w, 200, response)
+	}
 }
 
 func (a *app) handlePlayerEvents(w http.ResponseWriter, r *http.Request) {
@@ -1020,6 +1023,9 @@ func (a *app) handleSavedRankingByID(w http.ResponseWriter, r *http.Request) {
 			snapshot.Players = paginatePlayers(entry.Snapshot.Players, snapshot.Offset, snapshot.Limit, snapshot.IncludeRecords)
 			snapshot.ReturnedPlayers = min(snapshot.Limit, max(0, total-snapshot.Offset))
 			snapshot.TotalPlayers = total
+		}
+		if !a.filterRankingPage(w, r, &snapshot, entry.Snapshot.Players) {
+			return
 		}
 		if guestRead(r) {
 			writeJSON(w, 200, map[string]any{"snapshot": snapshot})
@@ -2342,15 +2348,19 @@ func paginatePlayers(players []map[string]interface{}, offset int, limit int, in
 
 	page := make([]map[string]interface{}, 0, end-offset)
 	for index := offset; index < end; index += 1 {
-		player := cloneMap(players[index])
-		player["rank"] = index + 1
-		player["braacket_rank"] = index + 1
-		if !includeRecords {
-			delete(player, "records")
-		}
-		page = append(page, player)
+		page = append(page, rankedPlayer(players[index], index+1, includeRecords))
 	}
 	return page
+}
+
+func rankedPlayer(input map[string]any, rank int, includeRecords bool) map[string]any {
+	player := cloneMap(input)
+	player["rank"] = rank
+	player["braacket_rank"] = rank
+	if !includeRecords {
+		delete(player, "records")
+	}
+	return player
 }
 
 func cloneMap(input map[string]interface{}) map[string]interface{} {

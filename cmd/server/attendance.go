@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -233,6 +234,7 @@ func loadAttendance(db *sql.DB, league string, start, end, filter string) (map[i
 }
 
 type attendanceStanding struct {
+	Rank int `json:"rank"`
 	oorCredit
 	PlayerID int    `json:"playerId"`
 	Name     string `json:"name"`
@@ -278,6 +280,67 @@ func attendanceStandings(db *sql.DB, totals map[int]*attendanceTotal, sortBy str
 	return standings, nil
 }
 
+func attendanceThreshold(r *http.Request) (int, error) {
+	raw := r.URL.Query().Get("minPoints")
+	if raw == "" {
+		return -1, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("minPoints must be a nonnegative integer")
+	}
+	return n, nil
+}
+
+func (a *app) periodAttendance(db *sql.DB, start, end, filter string) (map[int]*attendanceTotal, error) {
+	totals, err := loadAttendance(db, a.league(), start, end, filter)
+	if err == nil {
+		err = addOOR(db, totals, a.league(), start, end, filter)
+	}
+	return totals, err
+}
+
+// Apply the display filter after scoring and before slicing the requested page.
+// Always clone returned rows so the shared rankings cache stays unfiltered.
+func (a *app) filterRankingPage(w http.ResponseWriter, r *http.Request, response *rankingResponse, players []map[string]any) bool {
+	threshold, err := attendanceThreshold(r)
+	if err != nil {
+		writeError(w, 400, err)
+		return false
+	}
+	if threshold <= 0 {
+		return true
+	}
+	db, err := openAppDB(a.dbPath)
+	if err != nil {
+		writeError(w, 500, err)
+		return false
+	}
+	defer db.Close()
+	totals, err := a.periodAttendance(db, response.StartDate, response.EndDate, response.TournamentNameLike)
+	if err != nil {
+		writeError(w, 500, err)
+		return false
+	}
+	page := []map[string]any{}
+	count := 0
+	for i, player := range players {
+		// Stored snapshots decode JSON numbers as float64. Live results use int.
+		id := atoiSafe(fmt.Sprint(player["canonicalPlayerId"]))
+		if total := totals[id]; total == nil || total.Points < threshold {
+			continue
+		}
+		if count >= response.Offset && len(page) < response.Limit {
+			page = append(page, rankedPlayer(player, i+1, response.IncludeRecords))
+		}
+		count++
+	}
+	response.Players = page
+	response.ReturnedPlayers = len(page)
+	response.TotalPlayers = count
+	return true
+}
+
 func (a *app) handleAttendance(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
@@ -301,16 +364,23 @@ func (a *app) handleAttendance(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 	filter := strings.TrimSpace(r.URL.Query().Get("tournamentNameLike"))
-	totals, err := loadAttendance(db, a.league(), start, end, filter)
-	if err == nil {
-		err = addOOR(db, totals, a.league(), start, end, filter)
+	threshold, err := attendanceThreshold(r)
+	if err != nil {
+		writeError(w, 400, err)
+		return
 	}
+	totals, err := a.periodAttendance(db, start, end, filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
 	sortBy := r.URL.Query().Get("sort")
 	if sortBy == "" {
+		for id, t := range totals {
+			if t.Points < threshold {
+				delete(totals, id)
+			}
+		}
 		writeJSON(w, http.StatusOK, totals)
 		return
 	}
@@ -323,6 +393,10 @@ func (a *app) handleAttendance(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	for i := range standings {
+		standings[i].Rank = i + 1
+	}
+	standings = slices.DeleteFunc(standings, func(s attendanceStanding) bool { return s.Points < threshold })
 	limit := defaultLimit(r.URL.Query().Get("limit"))
 	offset := min(defaultOffset(r.URL.Query().Get("offset")), len(standings))
 	writeJSON(w, http.StatusOK, map[string]any{
