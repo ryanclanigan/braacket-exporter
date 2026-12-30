@@ -111,6 +111,7 @@
             <label>Start date <input type="date" name="startDate" required /></label>
             <label>End date <input type="date" name="endDate" required /></label>
             <label>Tournament name <input type="search" name="tournamentNameLike" placeholder="All tournaments" /></label>
+            <label data-points-only>Points at or above <input type="number" name="minPoints" min="0" step="1" placeholder="Any" /></label>
             <div class="public-ranking-filter-actions">
               <button type="submit" class="button-primary">Apply filters</button>
               <button type="button" class="button-secondary" id="ranking-default" title="Return to published rankings">Reset</button>
@@ -120,6 +121,10 @@
         <section class="tool-panel" id="h2h" hidden aria-labelledby="h2h-toggle">
           <div id="ranking-matchup-picker" class="matchup-picker"></div>
         </section>
+        <div id="points-filter-status" hidden>
+          <span role="status"></span>
+          <button type="button">Clear points filter</button>
+        </div>
         <div id="public-ranking-table" class="table-wrap">
           <table>
             <thead>
@@ -233,6 +238,17 @@
       let publishedRanking;
       let currentRanking;
       let attendancePointsRequest;
+      let minPoints = "";
+      const pointsStatus = document.querySelector("#points-filter-status");
+      function setPointsFilter(value) {
+        minPoints = value;
+        if (showPoints) filterForm.elements.minPoints.value = value;
+        pages.rankings = pages.attendance = 0;
+      }
+      pointsStatus.querySelector("button").onclick = () => {
+        setPointsFilter("");
+        void renderView();
+      };
       let viewRequest = 0;
       let periodLoading = "Loading rankings…";
       let viewLoading = "";
@@ -472,7 +488,13 @@
         }
       }
 
-      function renderRankings(players) {
+      function rankCell(original, position) {
+        if (!minPoints || original == null) return `<td>${escapeHTML(original ?? position)}</td>`;
+        const rank = escapeHTML(original);
+        return `<td class="filtered-rank" aria-label="Filtered rank ${position}, original rank ${rank}">${position} <small>(${rank})</small></td>`;
+      }
+
+      function renderRankings(players, offset) {
         rows.innerHTML = players.length
           ? players
               .map(
@@ -482,7 +504,7 @@
                   const events = Number.isFinite(Number(player.tournaments)) ? player.tournaments : "—";
                   return `
                   <tr class="public-ranking-row" data-player-key="${escapeHTML(playerKey)}">
-                    <td>${escapeHTML(player.rank)}</td>
+                    ${rankCell(player.rank, offset + index + 1)}
                     <td><button type="button" class="player-toggle" aria-expanded="false" aria-controls="detail-${index}">${escapeHTML(player.name)}</button></td>
                     <td>${formatScore(player.score)}</td>
                     <td>${record.wins}–${record.losses}</td>
@@ -519,9 +541,10 @@
         return data;
       }
 
-      function liveRankingPage(ranking, offset) {
+      function liveRankingPage(ranking, offset, cutoff = "") {
         const { system, startDate, endDate, minTournaments, tournamentNameLike = "" } = ranking;
         const params = new URLSearchParams({ system, startDate, endDate, minTournaments, tournamentNameLike, limit: pageSize, offset, includeRecords: true });
+        if (cutoff) params.set("minPoints", cutoff);
         return getRankingJSON(`api/rankings?${params}`);
       }
 
@@ -553,6 +576,7 @@
         for (const button of viewButtons) {
           button.setAttribute("aria-pressed", String(button.dataset.rankingView === activeView));
         }
+        pointsStatus.hidden = !minPoints;
         const version = ++viewRequest;
         const offset = pages[activeView] * pageSize;
         viewLoading = activeView === "rankings" ? "Loading rankings…" : "Loading attendance…";
@@ -565,21 +589,26 @@
           let total;
           if (activeView === "attendance") {
             const params = new URLSearchParams({ ...rankingFilters, sort: attendanceSort.value, limit: pageSize, offset });
+            if (minPoints) params.set("minPoints", minPoints);
             const data = await getRankingJSON(`api/attendance?${params}`);
             if (version !== viewRequest) return;
             total = data.totalPlayers;
             attendanceRows.innerHTML = data.players.length
-              ? data.players.map((player, index) => `<tr><td>${offset + index + 1}</td><td><strong>${escapeHTML(player.name)}</strong></td><td>${player.events}</td>${showPoints ? `<td>${player.points}</td>` : ""}<td>${player.series}</td></tr>`).join("")
+              ? data.players.map((player, index) => `<tr>${rankCell(player.rank, offset + index + 1)}<td><strong>${escapeHTML(player.name)}</strong></td><td>${player.events}</td>${showPoints ? `<td>${player.points}</td>` : ""}<td>${player.series}</td></tr>`).join("")
               : `<tr><td colspan="${showPoints ? 5 : 4}" class="muted">No attendance in this period.</td></tr>`;
             data.players.forEach((p, i) => addOORButton(attendanceRows.rows[i].cells[1], p, p.name));
           } else {
-            const data = offset === 0 ? currentRanking : currentRanking.savedRankingId
-              ? await savedRankingPage(currentRanking.savedRankingId, offset, currentRanking.system)
-              : await liveRankingPage(currentRanking, offset);
+            const data = offset === 0 && !minPoints ? currentRanking : currentRanking.savedRankingId
+              ? await savedRankingPage(currentRanking.savedRankingId, offset, currentRanking.system, minPoints)
+              : await liveRankingPage(currentRanking, offset, minPoints);
             if (version !== viewRequest) return;
             const players = data.players || [];
             total = data.totalPlayers ?? players.length;
-            renderRankings(players);
+            renderRankings(players, offset);
+          }
+          if (minPoints) {
+            pointsStatus.querySelector("span").textContent = `${total} ${total === 1 ? "player" : "players"} at or above ${minPoints} points · Filtered rank (original rank)`;
+            if (!total) target.querySelector("td").textContent = "No players meet this points minimum.";
           }
           const pageCount = Math.ceil(total / pageSize);
           if (offset && offset >= total) {
@@ -620,8 +649,8 @@
       }
       reflectSystem();
 
-      async function savedRankingPage(id, offset = 0, system = rankingSystem) {
-        const { snapshot } = await getRankingJSON(`api/saved-rankings/${id}?limit=${pageSize}&offset=${offset}&system=${system}`);
+      async function savedRankingPage(id, offset = 0, system = rankingSystem, cutoff = "") {
+        const { snapshot } = await getRankingJSON(`api/saved-rankings/${id}?limit=${pageSize}&offset=${offset}&system=${system}${cutoff ? "&minPoints=" + encodeURIComponent(cutoff) : ""}`);
         return snapshot;
       }
 
@@ -671,9 +700,11 @@
         periodLoading = "Applying ranking filters…";
         updateLoading();
         try {
-          const filters = Object.fromEntries(new FormData(filterForm));
-          const data = await liveRankingPage({ ...currentRanking, ...filters }, 0);
-          showPeriod(data);
+          const { minPoints: cutoff = "", ...filters } = Object.fromEntries(new FormData(filterForm));
+          if (Object.entries(filters).some(([key, value]) => value !== rankingFilters[key])) {
+            showPeriod(await liveRankingPage({ ...currentRanking, ...filters }, 0));
+          }
+          setPointsFilter(cutoff === "" ? "" : String(Number(cutoff)));
           closeFilters();
           await renderView();
         } catch (error) {
@@ -686,6 +717,7 @@
         }
       });
       defaultRankingButton.addEventListener("click", () => {
+        setPointsFilter("");
         showPeriod(publishedRanking);
         closeFilters();
         void renderView();

@@ -916,3 +916,35 @@ test("OOR preview requires confirmation and public sets open from either table",
     await expect(dialog).toBeHidden();
   }
 });
+
+test("points filter preserves published ranks and attendance positions", async ({page}) => {
+  await page.route("**/api/saved-rankings?*", r => r.fulfill({json:{savedRankings:[{id:42,isDefault:true}]}}));
+  const query = (r: import("@playwright/test").Route) => new URL(r.request().url()).searchParams;
+  const players = [
+    {rank:1,canonicalPlayerId:1,name:"First",score:.7,tournaments:8,records:[]},
+    {rank:2,canonicalPlayerId:2,name:"Second",score:.6,tournaments:9,records:[]}
+  ];
+  await page.route("**/api/saved-rankings/42?*", r => {
+    const visible = query(r).get("minPoints")==="9" ? players.slice(1) : players;
+    return r.fulfill({json:{snapshot:{savedRankingId:42,status:"ready",system:"colley",
+      startDate:"2026-01-01",endDate:"2026-06-30",minTournaments:3,players:visible,totalPlayers:visible.length}}});
+  });
+  await page.route("**/api/attendance?*", r => r.fulfill({json:query(r).has("sort")
+    ? {totalPlayers:1,players:[{rank:17,name:"Second",points:9,events:9,series:3}]}
+    : {1:{points:8,events:8,series:{}},2:{points:9,events:9,series:{}}}}));
+  await page.goto(serverURL+"/ranking");
+  await page.getByRole("button",{name:"Filters",exact:true}).click();
+  await page.getByLabel("Points at or above").fill("9");
+  await page.getByRole("button",{name:"Apply filters"}).click();
+  await expect(page.locator(".public-ranking-row")).toHaveCount(1);
+  await expect(page.locator(".public-ranking-row td").first()).toHaveText("1 (2)");
+  await expect(page.locator("#points-filter-status")).toContainText("Filtered rank (original rank)");
+  const request=page.waitForRequest(r=>r.url().includes("/api/attendance?") && r.url().includes("sort="));
+  await page.getByRole("button",{name:"Attendance",exact:true}).click();
+  expect(new URL((await request).url()).searchParams.get("minPoints")).toBe("9");
+  await expect(page.locator("#public-attendance-rows td").first()).toHaveText("1 (17)");
+  await page.getByRole("button",{name:"Clear points filter"}).click();
+  await page.locator('[data-ranking-view="rankings"]').click();
+  await expect(page.locator(".public-ranking-row")).toHaveCount(2);
+  await expect(page.locator(".public-ranking-row td:first-child")).toHaveText(["1", "2"]);
+});
